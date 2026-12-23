@@ -1,10 +1,10 @@
 <!-- README.md is generated from README.template.md by `npm run brand`. Edit the template, not README.md. -->
-# Claudpanion
+# Savanna Pane
 
 Ask Claude to do things in Safari.
 
 > **Based on [safari-mcp](https://github.com/philipvox/safari-mcp) by Philip Glenn**, released under the MIT licence.
-> Claudpanion is a fork that aims to get as close as Safari allows to Claude in Chrome. The original's
+> Savanna Pane is a fork that aims to get as close as Safari allows to Claude in Chrome. The original's
 > engine, tools, Mac app and extension are the foundation of this project; see [LICENSE](LICENSE) and
 > [Credits](#credits). This is an independent project, not made or endorsed by Anthropic or Apple.
 
@@ -17,7 +17,7 @@ Tell Claude what you want done on the web. It opens pages, reads them, clicks an
 Safari window of its own, and tells you what it found. It uses your normal Safari, so it is signed in
 wherever you are.
 
-Claudpanion is an MCP server, a command line tool and a Mac app for macOS. It has the same tools, with
+Savanna Pane is an MCP server, a command line tool and a Mac app for macOS. It has the same tools, with
 the same names and parameters, as Anthropic's Claude in Chrome, so prompts and habits carry over. It
 works with a Claude subscription through Claude Code, and with any other MCP client.
 
@@ -206,13 +206,13 @@ Run `claudpanion doctor` first. It checks each requirement and says how to fix w
 ```bash
 npm test              # name check and unit tests, no browser needed
 npm run test:safari   # drives real Safari against a local test page
-app/build.sh          # builds build/Claudpanion.app (needs the Xcode command line tools)
+app/build.sh          # builds build/Savanna Pane.app (needs the Xcode command line tools)
 ```
 
 ### The app's name
 
 The name is defined only in [brand.json](brand.json). Code refers to it as `SAFARI_APP`
-([src/brand.js](src/brand.js)); plists, the extension and this README use `Claudpanion` placeholders,
+([src/brand.js](src/brand.js)); plists, the extension and this README use `Savanna Pane` placeholders,
 filled by the build or by `npm run brand`. Environment variables use the fixed `SAFARI_APP_` prefix.
 
 To rename the app, edit `brand.json` and run `npm run brand`. `npm test` fails if the name, or the
@@ -231,7 +231,7 @@ original project's names, show up in code outside `brand.json`.
 
 ## Credits
 
-Claudpanion is built on [safari-mcp](https://github.com/philipvox/safari-mcp) (also known as Safari
+Savanna Pane is built on [safari-mcp](https://github.com/philipvox/safari-mcp) (also known as Safari
 Sidekick) by Philip Glenn, under the MIT licence. The original copyright notice is kept in
 [LICENSE](LICENSE), as the licence requires.
 

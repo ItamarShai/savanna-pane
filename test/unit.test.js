@@ -570,3 +570,43 @@ test('javascript_tool runs in the page world on the extension, and falls back wh
   assert.match(out, /^from isolated/);
   assert.match(out, /isolated world/);
 });
+
+test('past chats are saved compactly, listed newest first, and removed', async () => {
+  const { ChatStore, compactEvents, titleOf } = await import('../src/chats.js');
+  const { mkdtempSync, readdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const events = [
+    { seq: 1, type: 'init', model: 'x' },
+    { seq: 2, type: 'user', text: '  Summarize\n this page please ', page: { title: 'T', url: 'https://a.b' } },
+    { seq: 3, type: 'break' },
+    { seq: 4, type: 'text', text: 'Hel' }, { seq: 5, type: 'text', text: 'lo' },
+    { seq: 6, type: 'tool', id: 't1', label: 'Read the page' },
+    { seq: 7, type: 'text', text: 'Done.' },
+    { seq: 8, type: 'done', ok: true, error: '' }
+  ];
+  const c = compactEvents(events);
+  assert.deepEqual(c.map((e) => e.type), ['user', 'break', 'text', 'tool', 'text', 'done']);
+  assert.equal(c[2].text, 'Hello');
+  assert.ok(c.every((e) => e.seq === undefined));
+  assert.equal(titleOf(c), 'Summarize this page please');
+  assert.equal(titleOf([]), 'Untitled chat');
+  assert.equal(titleOf([{ type: 'user', text: 'x'.repeat(200) }]).length, 80);
+
+  const dir = join(mkdtempSync(join(tmpdir(), 'chats-')), 'chats');
+  const store = new ChatStore(dir);
+  assert.deepEqual(store.list(), []);
+  const a = store.newId(), b = store.newId();
+  store.save({ id: a, sessionId: 's-a', events }, 1000);
+  store.save({ id: b, events: [{ type: 'user', text: 'second' }] }, 2000);
+  assert.deepEqual(store.list().map((x) => x.id), [b, a]);
+  const loaded = store.load(a);
+  assert.equal(loaded.sessionId, 's-a');
+  assert.equal(loaded.title, 'Summarize this page please');
+  assert.equal(loaded.events.length, 6);
+  assert.ok(!readdirSync(dir).some((n) => n.endsWith('.tmp')));
+  assert.throws(() => store.load('../etc/passwd'), /Unknown chat/);
+  assert.equal(store.remove(a), true);
+  assert.equal(store.remove(a), false);
+  assert.deepEqual(store.list().map((x) => x.id), [b]);
+});

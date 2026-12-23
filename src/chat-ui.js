@@ -295,6 +295,58 @@
   $('stop').addEventListener('click', function () { api('/api/stop', {}); });
   $('new').addEventListener('click', function () { api('/api/new', {}); input.focus(); });
 
+  // ----- past chats -----
+  var listing = false;
+  function when(ms) {
+    var d = new Date(ms), now = new Date();
+    if (d.toDateString() === now.toDateString()) return 'Today, ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    var y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  }
+  function showChats(on) {
+    listing = on;
+    document.body.classList.toggle('listing', on);
+    $('chats').hidden = !on;
+    $('history').setAttribute('aria-expanded', on ? 'true' : 'false');
+    if (on) loadChats(); else input.focus();
+  }
+  function loadChats() {
+    var list = $('chats-list');
+    api('/api/chats').then(function (r) {
+      list.textContent = '';
+      $('chats-empty').hidden = r.chats.length > 0;
+      r.chats.forEach(function (c) {
+        var li = el('li', c.id === r.current ? 'current' : '');
+        var open = el('button', 'open');
+        open.type = 'button';
+        open.appendChild(el('span', '', c.title));
+        open.appendChild(el('small', '', (c.id === r.current ? 'Current chat · ' : '') + when(c.updated)));
+        open.addEventListener('click', function () {
+          if (c.id === r.current) { showChats(false); return; }
+          api('/api/chats/open', { id: c.id }).then(function () { showChats(false); if (T && T.kick) T.kick(); })
+            .catch(function (err) { $('chats-empty').hidden = false; $('chats-empty').textContent = err.message; });
+        });
+        var del = el('button', 'icon del');
+        del.type = 'button';
+        del.title = 'Delete this chat';
+        del.setAttribute('aria-label', 'Delete "' + c.title + '"');
+        del.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>';
+        del.addEventListener('click', function () {
+          if (!confirm('Delete "' + c.title + '"? This cannot be undone.')) return;
+          api('/api/chats/delete', { id: c.id }).then(loadChats)
+            .catch(function (err) { $('chats-empty').hidden = false; $('chats-empty').textContent = err.message; });
+        });
+        li.appendChild(open);
+        li.appendChild(del);
+        list.appendChild(li);
+      });
+    }).catch(function (err) { list.textContent = ''; $('chats-empty').hidden = false; $('chats-empty').textContent = err.message; });
+  }
+  $('history').addEventListener('click', function () { showChats(!listing); });
+  $('chats-close').addEventListener('click', function () { showChats(false); });
+  $('new').addEventListener('click', function () { if (listing) showChats(false); });
+
   checkStatus().then(function (ok) { if (ok) input.focus(); });
   if (T) T.subscribe(handle);
   else {

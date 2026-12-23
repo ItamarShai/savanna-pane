@@ -15,6 +15,7 @@ import * as safari from './safari.js';
 import { createTransport } from './transport.js';
 import { SAFARI_APP, fillBrand, githubRepo } from './brand.js';
 import { BridgeHub } from './bridge.js';
+import { ChatStore } from './chats.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // Checks for a newer release only when brand.json names this app's own GitHub repository.
@@ -343,6 +344,35 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   const clients = new Set();
   const backlog = [];
   let seq = 0, epoch = 1;
+
+  // ----- past chats -----
+  // Each conversation is saved after every message and reply; the history list reopens one, and
+  // Claude Code continues it from its own saved session. A profile keeps its own chats.
+  const chats = new ChatStore(join(homedir(), 'Library', 'Application Support', SAFARI_APP.id, 'chats', ...(profile ? ['profiles', String(profile)] : [])));
+  let chat = null;
+  function saveChat() {
+    if (!chat || !backlog.some((e) => e.type === 'user')) return;
+    try { chats.save({ id: chat.id, created: chat.created, sessionId: state.sessionId, events: backlog }); }
+    catch (e) { console.error('Could not save the chat:', e.message); }
+  }
+  // A fresh, empty conversation; the last one stays in the history.
+  function startOver() {
+    chat = null;
+    state.sessionId = null;
+    state.pageSent = '';
+    backlog.length = 0;
+    epoch++;
+    emit({ type: 'reset' });
+  }
+  // Swaps the shown conversation: the sidebar's poll sees a new epoch and redraws, and open
+  // event streams get the whole log at once.
+  function showLog(events) {
+    backlog.length = 0;
+    for (const ev of events) backlog.push({ ...ev, seq: ++seq });
+    epoch++;
+    const line = `data: ${JSON.stringify({ type: 'replay', events: backlog, busy })}\n\n`;
+    for (const res of clients) res.write(line);
+  }
   const emit = (ev) => {
     ev.seq = ++seq;
     backlog.push(ev);
@@ -402,7 +432,9 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
       busy = false;
       throw e;
     }
+    if (!chat) chat = { id: chats.newId(), created: Date.now() };
     emit({ type: 'user', text, page: page ? { title: page.title, url: page.url } : null });
+    saveChat();
     if (page) {
       const key = page.url.replace(/#.*$/, '');
       text = withPage(text, page, { tabId, includeText: state.pageSent !== key });
@@ -423,6 +455,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
       busy = false;
       child = null;
       emit(ev);
+      saveChat();
       clearBars();
     };
     child.stdout.on('data', (d) => {
@@ -495,6 +528,9 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         if (ep !== epoch || since < first - 1) return json(res, 200, { replay: true, epoch, events: backlog, busy, last: seq });
         return json(res, 200, { epoch, events: backlog.filter((e) => e.seq > since), busy, last: seq });
       }
+      if (req.method === 'GET' && url.pathname === '/api/chats') {
+        return json(res, 200, { chats: chats.list(), current: chat && backlog.some((e) => e.type === 'user') ? chat.id : null });
+      }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         res.write(`data: ${JSON.stringify({ type: 'replay', events: backlog, busy })}\n\n`);
@@ -540,11 +576,28 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
       }
       if (url.pathname === '/api/new') {
         if (child) { child.stopRequested = true; child.kill('SIGTERM'); }
-        state.sessionId = null;
+        saveChat();
+        startOver();
+        return json(res, 200, { ok: true });
+      }
+      if (url.pathname === '/api/chats/open') {
+        if (busy) return json(res, 409, { error: 'Claude is still working. Stop it first, or wait for it to finish.' });
+        let rec;
+        try { rec = chats.load(String(body.id || '')); } catch { return json(res, 404, { error: 'That chat is no longer saved.' }); }
+        saveChat();
+        chat = { id: rec.id, created: rec.created };
+        state.sessionId = rec.sessionId;
         state.pageSent = '';
-        backlog.length = 0;
-        epoch++;
-        emit({ type: 'reset' });
+        showLog(rec.events);
+        return json(res, 200, { ok: true, id: rec.id, title: rec.title });
+      }
+      if (url.pathname === '/api/chats/delete') {
+        const id = String(body.id || '');
+        if (chat && chat.id === id) {
+          if (busy) return json(res, 409, { error: 'Claude is still working in this chat. Stop it first.' });
+          startOver();
+        }
+        try { chats.remove(id); } catch { return json(res, 404, { error: 'Unknown chat.' }); }
         return json(res, 200, { ok: true });
       }
       if (app && url.pathname === '/api/install') { installClaude(); return json(res, 200, { ok: true }); }

@@ -1,23 +1,23 @@
 <!-- THIRD_PARTY_NOTICES.md is generated from this template by `npm run brand`. Edit the template. -->
 # Third-party notices
 
-Claudpanion is released under the MIT licence (see `LICENSE`). The engine has no npm dependencies.
+Savanna Pane is released under the MIT licence (see `LICENSE`). The engine has no npm dependencies.
 
 ## Based on
 
-**safari-mcp** by Philip Glenn (https://github.com/philipvox/safari-mcp), MIT licence. Claudpanion is a
+**safari-mcp** by Philip Glenn (https://github.com/philipvox/safari-mcp), MIT licence. Savanna Pane is a
 fork of it. The original copyright notice is kept in `LICENSE`.
 
-## Included in the Claudpanion app
+## Included in the Savanna Pane app
 
 **Node.js.** The app contains an unmodified official Node.js build, which runs the engine. Node.js is
 licensed under the MIT licence, and includes third-party components under their own licences. The full
-text ships inside the app at `Claudpanion.app/Contents/Resources/node-LICENSE`, and is also published
+text ships inside the app at `Savanna Pane.app/Contents/Resources/node-LICENSE`, and is also published
 at https://github.com/nodejs/node/blob/main/LICENSE.
 
 ## Used but not included
 
-**Claude Code.** Claudpanion does not include Claude Code. When you choose Install in the app, it runs
+**Claude Code.** Savanna Pane does not include Claude Code. When you choose Install in the app, it runs
 Anthropic's own installer (`https://claude.ai/install.sh`), which downloads Claude Code from Anthropic
 under Anthropic's terms. Your use of Claude, through a Claude plan or an API key, is governed by
 Anthropic's terms.

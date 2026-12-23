@@ -57,6 +57,22 @@
   .steps { margin: 0 0 14px; }
   .note { font-size: 13px; color: var(--muted); margin: 0 0 16px; }
   .note.error { color: var(--error); }
+  /* Past chats */
+  #chats { flex: 1; overflow-y: auto; padding: 8px 10px 16px; }
+  .chats-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 10px; }
+  .chats-head h2 { font: 400 20px/1.2 var(--serif); margin: 0; }
+  .chats-head button { border: 0; background: none; color: var(--link); font: inherit; font-size: 14px; padding: 4px 6px; border-radius: 6px; }
+  .chats-head button:hover { background: var(--soft); }
+  .chats-note { color: var(--muted); padding: 0 6px; }
+  #chats-list { list-style: none; margin: 0; padding: 0; }
+  #chats-list li { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
+  #chats-list li:hover, #chats-list li.current { background: var(--soft); }
+  #chats-list .open { flex: 1; min-width: 0; text-align: left; border: 0; background: none; color: var(--text); font: inherit; padding: 8px 6px 8px 10px; border-radius: 8px; }
+  #chats-list .open span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #chats-list .open small { display: block; color: var(--muted); font-size: 12px; }
+  #chats-list .del { visibility: hidden; flex: none; }
+  #chats-list li:hover .del, #chats-list .del:focus { visibility: visible; }
+  body.listing main, body.listing #log, body.listing form { display: none !important; }
   #empty, #gate { margin: auto; max-width: 340px; text-align: center; padding: 24px 16px; }
   #empty h2, #gate h2 { font: 400 28px/1.2 var(--serif); margin: 0 0 12px; }
   #empty p, #gate p { color: var(--muted); margin: 0 0 20px; }
@@ -99,6 +115,9 @@
     <h1 id="title">Claude in Safari</h1>
     <div id="account"></div>
   </div>
+  <button id="history" class="icon" type="button" aria-label="Past chats" title="Past chats" aria-expanded="false" aria-controls="chats">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9"/><path d="M2.5 2.5v2.6h2.6"/><path d="M8 5v3.2l2 1.3"/></svg>
+  </button>
   <button id="new" class="icon" type="button" aria-label="New chat" title="New chat">
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8.5v4a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h4"/><path d="M11.2 2.3a1.3 1.3 0 0 1 1.9 1.9L8 9.3 5.7 10l.7-2.3z"/></svg>
   </button>
@@ -106,6 +125,13 @@
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
   </button>
 </header>
+
+<!-- Past chats: a list over the conversation, newest first. -->
+<section id="chats" hidden aria-label="Past chats">
+  <div class="chats-head"><h2>Past chats</h2><button id="chats-close" type="button">Back to chat</button></div>
+  <p id="chats-empty" class="chats-note" hidden>No past chats yet. Chats are saved on this Mac as you go.</p>
+  <ul id="chats-list"></ul>
+</section>
 
 <div id="update" hidden>A new version, <span id="update-version"></span>, is available. <a id="update-link" target="_blank" rel="noopener noreferrer">Download it</a></div>
 
