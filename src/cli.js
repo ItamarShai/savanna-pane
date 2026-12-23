@@ -8,7 +8,7 @@ import { TOOLS, callTool } from './tools.js';
 import { serve, PKG } from './mcp.js';
 import { runWithClaudeCode, runWithAPI } from './agent.js';
 import { startChat } from './chat.js';
-import { createTransport } from './transport.js';
+import { createTransport, ExtensionTransport } from './transport.js';
 import { SAFARI_APP } from './brand.js';
 
 const BIN = fileURLToPath(new URL('../bin/safari-app.js', import.meta.url));
@@ -34,7 +34,9 @@ function help() {
     more(`${app} find --tabId 1 --query "search box"`),
     more(`${app} computer --tabId 1 --action left_click --ref ref_4`),
     more(`${app} computer --tabId 1 --action screenshot --out shot.jpg`),
-    row('close', 'Close this session\'s Safari window')
+    row('close', 'Close this session\'s Safari window'),
+    row('extension status', 'Check that the app\'s Safari extension is connected'),
+    row('extension open <url>', 'Open a tab through the extension (early preview)')
   ].join('\n');
   return `${SAFARI_APP.name} (${app}) ${PKG.version}: drive Safari from Claude or the command line
 
@@ -74,6 +76,28 @@ function coerce(value, schema, key) {
     }
   }
   return value === true ? 'true' : String(value);
+}
+
+// `extension status` and `extension open <url>`: try the route through the app and its Safari extension.
+async function extensionCommand(rest) {
+  const t = new ExtensionTransport();
+  try {
+    if (rest[0] === 'status') {
+      const st = await t.status();
+      console.log(st.connected ? `The Safari extension is connected${st.extension ? ` (version ${st.extension.version})` : ''}.` : 'The app is running, but the Safari extension has not checked in. Turn it on in Safari Settings > Extensions.');
+      return st.connected ? 0 : 1;
+    }
+    if (rest[0] === 'open') {
+      const r = await t.openTab({ url: rest[1] || 'about:blank' });
+      console.log(`Opened tab ${r.tabId} in window ${r.windowId} (position ${r.index + 1}): ${r.url}`);
+      return 0;
+    }
+  } catch (e) {
+    console.error(e.message);
+    return 1;
+  }
+  console.error(`Usage: ${SAFARI_APP.id} extension status | ${SAFARI_APP.id} extension open <url>`);
+  return 1;
 }
 
 // Parses flags into { input, opts } using the tool's schema to pick types.
@@ -213,6 +237,7 @@ export async function main(argv) {
     process.on('SIGTERM', quit);
     return null;
   }
+  if (cmd === 'extension') return extensionCommand(rest);
   if (cmd === 'doctor') return doctor();
   if (cmd === 'install') return install(rest);
   if (cmd === 'tools') {

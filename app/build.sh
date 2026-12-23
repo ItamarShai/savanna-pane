@@ -1,7 +1,9 @@
 #!/bin/bash
-# Builds build/<name>.app from the engine in this repository. The name and identifiers come from brand.json.
+# Builds <BUILD_DIR>/<name>.app from the engine in this repository. The name and identifiers come from brand.json.
 #   NODE_BINARY=/path/to/node   an official Node build (18 or newer) to put inside the app; default: the node on PATH
 #   SIGN_ID="Developer ID Application: ..."   sign for distribution; default: ad-hoc signature for local use
+#   BUILD_DIR=/path   where to build; default: build/. Use a folder outside iCloud-synced Desktop or Documents,
+#                     which keep tagging the app and make codesign refuse it.
 #   TEAM_ID=XXXXXXXXXX   your Apple team ID, for a signed build's app group; default: a local-only group
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,21 +12,23 @@ brand() { "$NODE" scripts/brand.js --get "$1"; }
 fill() { "$NODE" scripts/brand.js --fill "$@"; }
 NAME="$(brand name)"
 BUNDLE_ID="$(brand bundleId)"
-APP="build/$NAME.app"
+OUT="${BUILD_DIR:-build}"
+mkdir -p "$OUT"
+APP="$OUT/$NAME.app"
 ARCH="$(lipo -archs "$NODE")"
 VERSION="$("$NODE" -p "require('./package.json').version")"
 SIGN="${SIGN_ID:--}"
 # The app and its Safari extension share a folder through this app group. It must start with the team ID.
 if [ -n "${TEAM_ID:-}" ]; then APPGROUP="$TEAM_ID.$BUNDLE_ID"; else APPGROUP="group.$BUNDLE_ID"; fi
 
-rm -rf "$APP" build/icon.iconset
+rm -rf "$APP" "$OUT/icon.iconset"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/engine"
 
 # The app can only run on the architectures its Node has.
 TARGETS=()
 for a in $ARCH; do
-  swiftc -O -target "$a-apple-macos13" -o "build/$NAME-$a" app/main.swift
-  TARGETS+=("build/$NAME-$a")
+  swiftc -O -target "$a-apple-macos13" -o "$OUT/$NAME-$a" app/main.swift
+  TARGETS+=("$OUT/$NAME-$a")
 done
 lipo -create "${TARGETS[@]}" -output "$APP/Contents/MacOS/$NAME"
 rm -f "${TARGETS[@]}"
@@ -35,8 +39,8 @@ mkdir -p "$EXT/Contents/MacOS" "$EXT/Contents/Resources"
 TARGETS=()
 for a in $ARCH; do
   swiftc -O -target "$a-apple-macos13" -parse-as-library -application-extension -module-name SafariAppExtension \
-    -Xlinker -e -Xlinker _NSExtensionMain -o "build/ext-$a" app/extension/Handler.swift
-  TARGETS+=("build/ext-$a")
+    -Xlinker -e -Xlinker _NSExtensionMain -o "$OUT/ext-$a" app/extension/Handler.swift
+  TARGETS+=("$OUT/ext-$a")
 done
 lipo -create "${TARGETS[@]}" -output "$EXT/Contents/MacOS/SafariAppExtension"
 rm -f "${TARGETS[@]}"
@@ -60,30 +64,30 @@ chmod 755 "$APP/Contents/Helpers/node"
 cp -R bin src scripts package.json brand.json LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/engine/"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__APPGROUP__/$APPGROUP/g" app/Info.plist > "$APP/Contents/Info.plist"
 fill "$APP/Contents/Info.plist"
-sed "s/__APPGROUP__/$APPGROUP/g" app/app.entitlements > build/app.entitlements
-sed "s/__APPGROUP__/$APPGROUP/g" app/extension/extension.entitlements > build/extension.entitlements
+sed "s/__APPGROUP__/$APPGROUP/g" app/app.entitlements > "$OUT/app.entitlements"
+sed "s/__APPGROUP__/$APPGROUP/g" app/extension/extension.entitlements > "$OUT/extension.entitlements"
 
-swift app/icon.swift build/icon-1024.png
-mkdir build/icon.iconset
+swift app/icon.swift "$OUT/icon-1024.png"
+mkdir "$OUT/icon.iconset"
 for s in 16 32 128 256 512; do
-  sips -z $s $s build/icon-1024.png --out "build/icon.iconset/icon_${s}x${s}.png" > /dev/null
+  sips -z $s $s "$OUT/icon-1024.png" --out "$OUT/icon.iconset/icon_${s}x${s}.png" > /dev/null
   d=$((s * 2))
-  sips -z $d $d build/icon-1024.png --out "build/icon.iconset/icon_${s}x${s}@2x.png" > /dev/null
+  sips -z $d $d "$OUT/icon-1024.png" --out "$OUT/icon.iconset/icon_${s}x${s}@2x.png" > /dev/null
 done
-iconutil -c icns build/icon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+iconutil -c icns "$OUT/icon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$EXT/Contents/Resources/icons"
-for s in 48 96 128 256 512; do sips -z $s $s build/icon-1024.png --out "$EXT/Contents/Resources/icons/icon-$s.png" > /dev/null; done
-swift app/icon.swift build/toolbar-1024.png toolbar
-for s in 16 19 32 38; do sips -z $s $s build/toolbar-1024.png --out "$EXT/Contents/Resources/icons/toolbar-$s.png" > /dev/null; done
-rm -rf build/icon.iconset build/icon-1024.png build/toolbar-1024.png
+for s in 48 96 128 256 512; do sips -z $s $s "$OUT/icon-1024.png" --out "$EXT/Contents/Resources/icons/icon-$s.png" > /dev/null; done
+swift app/icon.swift "$OUT/toolbar-1024.png" toolbar
+for s in 16 19 32 38; do sips -z $s $s "$OUT/toolbar-1024.png" --out "$EXT/Contents/Resources/icons/toolbar-$s.png" > /dev/null; done
+rm -rf "$OUT/icon.iconset" "$OUT/icon-1024.png" "$OUT/toolbar-1024.png"
 
 # Copies from synced folders (Desktop, Documents) carry extended attributes that codesign refuses.
 xattr -cr "$APP"
 OPTS=(--force --options runtime)
 [ "$SIGN" != "-" ] && OPTS+=(--timestamp)
-codesign "${OPTS[@]}" --entitlements build/extension.entitlements -s "$SIGN" "$EXT"
+codesign "${OPTS[@]}" --entitlements "$OUT/extension.entitlements" -s "$SIGN" "$EXT"
 codesign "${OPTS[@]}" --entitlements app/node.entitlements -s "$SIGN" "$APP/Contents/Helpers/node"
-codesign "${OPTS[@]}" --entitlements build/app.entitlements -s "$SIGN" "$APP"
+codesign "${OPTS[@]}" --entitlements "$OUT/app.entitlements" -s "$SIGN" "$APP"
 codesign --verify --deep --strict "$APP"
 # Safari uses whichever copy of the extension macOS registered last. Keep it on the installed app,
 # so a local build (often unsigned) never replaces the working toolbar button.

@@ -14,6 +14,7 @@ import { Session } from './session.js';
 import * as safari from './safari.js';
 import { createTransport } from './transport.js';
 import { SAFARI_APP, fillBrand, githubRepo } from './brand.js';
+import { BridgeHub } from './bridge.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // Checks for a newer release only when brand.json names this app's own GitHub repository.
@@ -442,6 +443,9 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch (e) { reject(e); } });
   });
 
+  // Jobs for the Safari extension, which polls for them through its native half (see bridge.js).
+  const bridge = new BridgeHub();
+
   const server = createServer(async (req, res) => {
     const addr = server.address();
     const url = new URL(req.url, `http://127.0.0.1:${addr.port}`);
@@ -482,8 +486,27 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         req.on('close', () => clients.delete(res));
         return;
       }
+      // The extension asks for its next job and waits up to 25 seconds for one.
+      if (req.method === 'GET' && url.pathname === '/api/bridge/next') {
+        const wait = Math.max(0, Math.min(25000, Number(url.searchParams.get('wait')) || 25000));
+        let info = null;
+        try { info = JSON.parse(url.searchParams.get('info') || 'null'); } catch {}
+        const job = await bridge.next({ wait, info });
+        return json(res, 200, { job });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/bridge/status') return json(res, 200, bridge.status());
       if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
       const body = await readBody(req);
+      if (url.pathname === '/api/bridge/result') return json(res, 200, { ok: bridge.complete(body.id, body) });
+      // Engine processes (the MCP server, the command line) hand a job to the extension and wait.
+      if (url.pathname === '/api/bridge/submit') {
+        try {
+          const value = await bridge.submit(String(body.op || ''), body.args || {}, { timeout: Math.min(60000, Number(body.timeout) || 20000) });
+          return json(res, 200, { ok: true, value });
+        } catch (e) {
+          return json(res, 200, { ok: false, error: e.message, code: e.code || 'ERROR' });
+        }
+      }
       if (url.pathname === '/api/send') {
         const text = String(body.text || '').trim();
         if (!text) return json(res, 400, { error: 'empty message' });
@@ -541,9 +564,10 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     if (loginChild) loginChild.kill('SIGTERM');
     if (probe && probe.state.windowId && !safariOk) probe.closeTab(probe.state.tabs[0].id).catch(() => {});
     for (const res of clients) res.end();
+    bridge.close();
     server.close(() => resolve());
   });
-  return { url: link, token, port: server.address().port, chatWindow, close };
+  return { url: link, token, port: server.address().port, chatWindow, close, bridge };
 }
 
 // Only the settings the MCP server needs are passed to it, never the whole environment.

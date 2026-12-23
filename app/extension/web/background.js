@@ -22,3 +22,64 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === 'getContext') return browser.tabs.sendMessage(msg.tabId, { type: 'collect' });
   if (msg.type === 'closePanel') return browser.tabs.sendMessage(msg.tabId, { type: 'close' });
 });
+
+// ---------- bridge: jobs from the app ----------
+// The app cannot reliably message the extension, so the extension keeps asking it for work. Each
+// request waits up to 25 seconds in the app for a job; results go back the same way. Polling never
+// starts the app (launch: false): if it is not running, the loop backs off and tries again.
+const OPS = {
+  // Opens a tab. Returns the extension's ids for it, and its 0-based index in its window.
+  async newTab({ url, active, windowId }) {
+    const opts = { url: url || 'about:blank', active: active !== false };
+    if (Number.isInteger(windowId)) opts.windowId = windowId;
+    const tab = await browser.tabs.create(opts);
+    return { tabId: tab.id, windowId: tab.windowId, index: tab.index, url: tab.url || opts.url };
+  },
+  async ping() { return { pong: true, version: browser.runtime.getManifest().version }; }
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const api = async (method, path, body) => {
+  const r = await native({ action: 'api', method, path, body, launch: false });
+  if (!r || r.error) throw new Error((r && r.error) || 'The app did not answer.');
+  if (r.status !== 200) throw new Error(`The app answered ${r.status}.`);
+  return r.body ? JSON.parse(r.body) : {};
+};
+
+async function runJob(job) {
+  let result;
+  try {
+    const op = Object.prototype.hasOwnProperty.call(OPS, job.op) ? OPS[job.op] : null;
+    if (!op) throw new Error(`The extension does not support "${job.op}" yet.`);
+    result = { ok: true, value: await op(job.args || {}) };
+  } catch (e) {
+    result = { ok: false, error: String((e && e.message) || e) };
+  }
+  await api('POST', '/api/bridge/result', { id: job.id, ...result }).catch(() => {});
+}
+
+let polling = false;
+async function pollJobs() {
+  if (polling) return;
+  polling = true;
+  const info = encodeURIComponent(JSON.stringify({ version: browser.runtime.getManifest().version, ops: Object.keys(OPS) }));
+  let failures = 0;
+  for (;;) {
+    try {
+      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${info}`);
+      failures = 0;
+      if (job) runJob(job);   // keep polling while the job runs
+    } catch (e) {
+      failures++;
+      console.warn('[bridge] poll failed:', String((e && e.message) || e));
+      await sleep(Math.min(30000, 1000 * 2 ** Math.min(failures, 5)));
+    }
+  }
+}
+// Safari starts this script only when something wakes it, and may suspend it when idle. Ordinary
+// browsing wakes it, and each wake restarts the loop if it is not already running.
+browser.runtime.onStartup.addListener(pollJobs);
+browser.runtime.onInstalled.addListener(pollJobs);
+browser.tabs.onActivated.addListener(() => pollJobs());
+browser.tabs.onUpdated.addListener(() => pollJobs());
+browser.windows.onFocusChanged.addListener(() => pollJobs());
+pollJobs();

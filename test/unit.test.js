@@ -436,3 +436,74 @@ test('the app name lives only in brand.json', async () => {
   assert.equal(pkg.repository.url, 'git+https://github.com/me/testapp.git');
   assert.ok(pkg.files.includes('brand.json'));
 });
+
+test('bridge hub hands jobs to the extension and returns its results', async () => {
+  const { BridgeHub } = await import('../src/bridge.js');
+  const hub = new BridgeHub({ jobTimeout: 500 });
+  assert.equal(hub.connected, false);
+  // A job submitted before the extension polls waits in the queue.
+  const first = hub.submit('newTab', { url: 'https://example.com' });
+  const job = await hub.next({ wait: 50, info: { version: '1' } });
+  assert.deepEqual({ op: job.op, args: job.args }, { op: 'newTab', args: { url: 'https://example.com' } });
+  assert.equal(hub.connected, true);
+  assert.equal(hub.complete(job.id, { ok: true, value: { tabId: 7 } }), true);
+  assert.deepEqual(await first, { tabId: 7 });
+  // A poll already waiting gets the next job at once.
+  const waiting = hub.next({ wait: 1000 });
+  const second = hub.submit('ping');
+  const j2 = await waiting;
+  hub.complete(j2.id, { ok: false, error: 'no such op' });
+  await assert.rejects(second, /no such op/);
+  // Nothing to do: the poll ends empty. Nobody answers: the job times out.
+  assert.equal(await hub.next({ wait: 10 }), null);
+  await assert.rejects(hub.submit('ping', {}, { timeout: 20 }), (e) => e.code === 'TIMEOUT');
+  assert.equal(hub.complete(999, { ok: true }), false);
+  hub.close();
+});
+
+test('extension transport opens a tab through the app', async () => {
+  const { ExtensionTransport, findServerFile } = await import('../src/transport.js');
+  const { BridgeHub } = await import('../src/bridge.js');
+  const { mkdtempSync, writeFileSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-'));
+  // The app's server details, where the app group container would be.
+  const group = join(dir, 'Library', 'Group Containers', `group.${SAFARI_APP.bundleId}`);
+  mkdirSync(group, { recursive: true });
+  writeFileSync(join(group, 'server.json'), JSON.stringify({ port: 1234, token: 'tok' }));
+  assert.equal(findServerFile({}, dir), join(group, 'server.json'));
+  assert.equal(findServerFile({}, join(dir, 'nowhere')), null);
+  // A stand-in for the app's HTTP routes, backed by a real hub.
+  const hub = new BridgeHub({ jobTimeout: 1000 });
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    seen.push([init.method, new URL(url).pathname, init.headers['x-chat-token']]);
+    const body = init.body ? JSON.parse(init.body) : {};
+    let out;
+    if (url.endsWith('/api/bridge/status')) out = hub.status();
+    else {
+      try { out = { ok: true, value: await hub.submit(body.op, body.args, { timeout: body.timeout }) }; }
+      catch (e) { out = { ok: false, error: e.message, code: e.code }; }
+    }
+    return { ok: true, status: 200, json: async () => out };
+  };
+  // A stand-in for the extension: answers one newTab job.
+  const ext = (async () => {
+    const job = await hub.next({ wait: 1000, info: { version: '9' } });
+    hub.complete(job.id, { ok: true, value: { tabId: 42, windowId: 3, index: 1, url: job.args.url } });
+  })();
+  const t = new ExtensionTransport({ env: { SAFARI_APP_SERVER_FILE: join(group, 'server.json') }, fetchImpl });
+  assert.equal(t.name, 'extension');
+  const tab = await t.openTab({ url: 'https://example.com' });
+  await ext;
+  assert.deepEqual(tab, { tabId: 42, windowId: 3, index: 1, url: 'https://example.com' });
+  assert.deepEqual(seen[0], ['POST', '/api/bridge/submit', 'tok']);
+  assert.equal((await t.status()).connected, true);
+  await assert.rejects(t.run(1, 1, '1'), (e) => e.code === 'NOT_SUPPORTED');
+  // No extension polling: the job fails with a clear message instead of hanging.
+  await assert.rejects(new ExtensionTransport({ env: { SAFARI_APP_SERVER_FILE: join(group, 'server.json') }, fetchImpl }).job('ping', {}, 50), /did not finish|not connected/);
+  // No app: a plain "not running".
+  await assert.rejects(new ExtensionTransport({ env: { SAFARI_APP_SERVER_FILE: join(dir, 'missing.json') } }).openTab(), (e) => e.code === 'NOT_RUNNING');
+  hub.close();
+});

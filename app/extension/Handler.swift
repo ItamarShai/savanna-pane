@@ -11,6 +11,24 @@ private let appURL = Bundle.main.bundleURL
 private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "SAFARI_APP"
 private let group = Bundle.main.object(forInfoDictionaryKey: "SafariAppGroup") as? String ?? ""
 
+// A short log in the extension's own sandbox (~/Library/Containers/<bundle id>.extension/Data/
+// Library/Caches/bridge.log), so a failing connection can be diagnosed from outside. Kept small.
+func trace(_ line: String) {
+    guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+    let url = dir.appendingPathComponent("bridge.log")
+    let stamp = ISO8601DateFormatter().string(from: Date())
+    let data = Data("\(stamp) \(line)\n".utf8)
+    if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 200_000 {
+        try? FileManager.default.removeItem(at: url)
+    }
+    if let h = try? FileHandle(forWritingTo: url) {
+        h.seekToEndOfFile(); h.write(data); try? h.close()
+    } else {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: url)
+    }
+}
+
 @objc(SafariWebExtensionHandler)
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     func beginRequest(with context: NSExtensionContext) {
@@ -21,6 +39,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             out.userInfo = [SFExtensionMessageKey: body]
             context.completeRequest(returningItems: [out], completionHandler: nil)
         }
+        trace("request \(message["action"] as? String ?? "-") \(message["path"] as? String ?? "")")
         switch message["action"] as? String {
         case "api":
             Relay.request(message, reply: reply)
@@ -44,17 +63,25 @@ enum Relay {
 
     // The app writes its server's port and token here when it starts.
     static func server() -> Server? {
-        guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
-              let data = try? Data(contentsOf: dir.appendingPathComponent("server.json")),
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let port = j["port"] as? Int, let token = j["token"] as? String else { return nil }
+        guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+            trace("no group container for \(group)"); return nil
+        }
+        let file = dir.appendingPathComponent("server.json")
+        let data: Data
+        do { data = try Data(contentsOf: file) } catch { trace("cannot read \(file.path): \(error.localizedDescription)"); return nil }
+        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let port = j["port"] as? Int, let token = j["token"] as? String else { trace("server.json is not valid"); return nil }
         return Server(port: port, token: token)
     }
 
     static func alive(_ s: Server, _ done: @escaping (Bool) -> Void) {
         var r = URLRequest(url: URL(string: "http://127.0.0.1:\(s.port)/ui.js")!)
         r.timeoutInterval = 2
-        URLSession.shared.dataTask(with: r) { _, resp, _ in done((resp as? HTTPURLResponse)?.statusCode == 200) }.resume()
+        URLSession.shared.dataTask(with: r) { _, resp, error in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code != 200 { trace("app at port \(s.port) not answering: \(error?.localizedDescription ?? "status \(code)")") }
+            done(code == 200)
+        }.resume()
     }
 
     // Finds the running app, or (when launch is true) starts it in the background and waits up to
@@ -108,7 +135,7 @@ enum Relay {
                 r.httpBody = (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
             }
             URLSession.shared.dataTask(with: r) { data, resp, error in
-                if let error { return reply(["error": error.localizedDescription]) }
+                if let error { trace("\(path) failed: \(error.localizedDescription)"); return reply(["error": error.localizedDescription]) }
                 reply(["status": (resp as? HTTPURLResponse)?.statusCode ?? 0, "body": String(data: data ?? Data(), encoding: .utf8) ?? ""])
             }.resume()
         }
