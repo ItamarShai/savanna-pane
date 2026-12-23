@@ -544,3 +544,29 @@ test('page hooks are a self-contained script without eval', async () => {
   assert.doesNotMatch(src, /\beval\(|new Function/);
   assert.match(src, /__safariAppHook/);
 });
+
+test('javascript_tool runs in the page world on the extension, and falls back where blocked', async () => {
+  const tool = TOOLS.find((t) => t.name === 'javascript_tool');
+  const sent = [];
+  let answer;
+  const s = {
+    state: { windowId: 4 },
+    transport: { runInPage: async (w, i, src) => { sent.push([w, i, src]); return answer; } },
+    tab: async () => ({ index: 2 }),
+    settle: async () => false,
+    friendly: (e) => e,
+    page: async () => 'from isolated'
+  };
+  const run = (code) => tool.run(s, { action: 'javascript_exec', text: code, tabId: 1 });
+  answer = { value: 'page says hi' };
+  assert.equal((await run('window.mw'))[0].text, 'page says hi');
+  assert.equal(sent[0][0], 4);
+  assert.equal(sent[0][1], 2);
+  assert.match(sent[0][2], /^\(async function\(\)\{[\s\S]*window\.mw[\s\S]*\}\)\.call\(window\)$/);
+  answer = { error: 'TypeError: x is undefined' };
+  await assert.rejects(run('x.y'), /TypeError: x is undefined/);
+  answer = { blocked: 'Refused to evaluate a string' };
+  const out = (await run('document.title'))[0].text;
+  assert.match(out, /^from isolated/);
+  assert.match(out, /isolated world/);
+});

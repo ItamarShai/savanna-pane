@@ -168,6 +168,39 @@ const OPS = {
     if (v === undefined || v === null) return { code: 'NOVALUE' };
     return { value: typeof v === 'string' ? v : JSON.stringify(v) };
   },
+  // Runs javascript_tool code in the page's own (MAIN) world, so it sees the page's variables and
+  // its console and fetch go through the page-world hooks. source is an expression (usually an async
+  // function call); its value is awaited and turned into text here, since DOM nodes and functions
+  // cannot be sent back. Returns { value }, { error } when the code threw, or { blocked } when the
+  // page's content security policy forbids eval (the engine then runs it in the isolated world).
+  async runMain({ windowId, index, source }) {
+    const tab = await tabAt(windowId, index);
+    if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
+    if (!(await allowedOn(tab.url))) return { code: 'NOACCESS', host: new URL(tab.url).host };
+    const [r] = await browser.scripting.executeScript({
+      target: { tabId: tab.id }, world: 'MAIN', args: [source],
+      func: async (src) => {
+        const show = (v) => {
+          if (v === undefined) return 'undefined';
+          if (typeof v === 'string') return v;
+          if (typeof v === 'function') return String(v).slice(0, 2000);
+          if (typeof Element !== 'undefined' && v instanceof Element) return v.outerHTML.slice(0, 5000);
+          try { const j = JSON.stringify(v, null, 2); if (j !== undefined) return j.length > 50000 ? j.slice(0, 50000) + '\n... (truncated)' : j; } catch (e) {}
+          return String(v);
+        };
+        let p;
+        try { p = (0, eval)(src); } catch (e) {
+          const msg = String((e && e.message) || e);
+          if (e && e.name === 'EvalError' && /unsafe-eval|Content Security Policy/i.test(msg)) return { blocked: msg };
+          return { error: (e && e.name ? e.name + ': ' : '') + msg };
+        }
+        try { return { value: show(await p) }; } catch (e) {
+          return { error: e instanceof Error ? (e.name || 'Error') + ': ' + e.message : show(e) };
+        }
+      }
+    });
+    return (r && r.result) || { code: 'NOVALUE' };
+  },
   async ping() { const m = browser.runtime.getManifest(); return { pong: true, version: m.version, manifest: m.manifest_version }; }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

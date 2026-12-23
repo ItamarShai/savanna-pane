@@ -123,9 +123,23 @@ export class ExtensionTransport {
   setURL(windowId, index, url) { return this.job('setURL', { windowId, index, url }); }
   showTab(windowId, index) { return this.job('showTab', { windowId, index }); }
 
+  // Extension only: runs source in the page's own world (see runMain in background.js). Resolves to
+  // { value } or { error } (the code threw), or { blocked } when the page's security policy forbids
+  // it, in which case the caller falls back to run().
+  async runInPage(windowId, index, source) {
+    const r = await this.job('runMain', { windowId, index, source }, 50000);
+    if (r && ('value' in r || 'error' in r || 'blocked' in r)) return r;
+    return this.fail(r);
+  }
+
   async run(windowId, index, source, expectCount = 0) {
     const r = await this.job('run', { windowId, index, source, expectCount }, 50000);
     if (r && typeof r.value === 'string') return r.value;
+    return this.fail(r);
+  }
+
+  // Turns the extension's { code } answers into the same errors as AppleScript's.
+  fail(r) {
     const code = (r && r.code) || 'NOVALUE';
     if (code === 'NOWINDOW') throw new SafariError('The Safari automation window was closed.', 'NOWINDOW');
     if (code === 'COUNT') throw new SafariError('The tab list changed.', 'COUNT');

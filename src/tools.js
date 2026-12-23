@@ -469,11 +469,26 @@ export const TOOLS = [
       if (a.action !== 'javascript_exec') throw new ToolError("action must be 'javascript_exec'.");
       let body;
       try { body = replBody(need(a, 'text')); } catch (e) { throw new ToolError(`SyntaxError: ${e.message}`); }
+      // On the extension transport, page scripts normally run in the extension's isolated world. Try
+      // the page's own world first, so page variables are visible; fall back where its policy forbids.
+      let note = '';
+      if (s.transport.runInPage) {
+        const t = await s.tab(need(a, 'tabId'));
+        let r;
+        try { r = await s.transport.runInPage(s.state.windowId, t.index, `(async function(){\n${body}\n}).call(window)`); }
+        catch (e) { throw s.friendly(e); }
+        if (!r.blocked) {
+          const moved = await s.settle(a.tabId, { firstWait: 60 });
+          if (r.error !== undefined) throw new ToolError(r.error);
+          return [text(String(r.value) + (moved ? '\n(The page navigated after this ran.)' : ''))];
+        }
+        note = "\n(This site's security policy blocks scripts in the page's own world, so this ran in the extension's isolated world: the page's elements are visible, but not its JavaScript variables, and console output from this code is not captured.)";
+      }
       const fn = `function(S){return (async function(){\n${body}\n}).call(window).then(function(v){return S.show(v)})}`;
       const r = await s.page(need(a, 'tabId'), fn, { timeout: 45000 });
       const moved = (r && r.__navigated) || (await s.settle(a.tabId, { firstWait: 60 }));
       if (r && r.__navigated) return [text('The page navigated before the script returned a value.')];
-      return [text(String(r) + (moved ? '\n(The page navigated after this ran.)' : ''))];
+      return [text(String(r) + (moved ? '\n(The page navigated after this ran.)' : '') + note)];
     }
   },
   {
