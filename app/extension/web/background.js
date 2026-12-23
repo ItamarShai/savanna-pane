@@ -101,9 +101,117 @@ const OPS = {
     try { origin = new URL(tab.url).origin + '/*'; allowed = await browser.permissions.contains({ origins: [origin] }); } catch (e) { allowed = String(e); }
     return { url: tab.url, status: tab.status, origin, allowed, granted: all };
   },
+  // Runs source text in a tab and returns its value as a string. world 'MAIN' evaluates it in the
+  // page's own world (subject to the page's eval policy); 'ISOLATED' runs it in the extension's world.
+  async evalIn({ tabId, source, world = 'MAIN' }) {
+    if (world === 'ISOLATED') {
+      const [v] = await browser.tabs.executeScript(tabId, { code: source });
+      return { v: v === undefined || v === null ? null : String(v) };
+    }
+    const [r] = await browser.scripting.executeScript({
+      target: { tabId }, world: 'MAIN', args: [source],
+      func: (src) => {
+        try { const v = (0, eval)(src); return { v: v === undefined || v === null ? null : String(v) }; }
+        catch (e) { return { e: String((e && e.message) || e), name: e && e.name }; }
+      }
+    });
+    return r && r.result;
+  },
+  // ----- windows and tabs, addressed as the engine does: a window id and a 1-based tab index -----
+  async newWindow({ width = 1280, height = 900, x = -1, y = -1 }) {
+    const opts = { url: 'about:blank', width, height, focused: false };
+    if (x >= 0 && y >= 0) { opts.left = x; opts.top = y; }
+    const w = await browser.windows.create(opts);
+    return { windowId: w.id };
+  },
+  async raise({ windowId }) { await browser.windows.update(windowId, { focused: true }); return true; },
+  async windowBounds({ windowId, width, height }) {
+    if (width && height) await browser.windows.update(windowId, { width, height });
+    const w = await browser.windows.get(windowId);
+    return { x: w.left, y: w.top, width: w.width, height: w.height };
+  },
+  async listTabs({ windowId }) {
+    let tabs;
+    try { tabs = await browser.tabs.query({ windowId }); } catch (e) { return null; }
+    if (!tabs.length) { try { await browser.windows.get(windowId); } catch (e) { return null; } }
+    tabs.sort((a, b) => a.index - b.index);
+    const cur = tabs.find((t) => t.active);
+    return { current: cur ? cur.index + 1 : 1, tabs: tabs.map((t) => ({ index: t.index + 1, url: t.url || '', title: t.title || '' })) };
+  },
+  async allTabs() {
+    const wins = await browser.windows.getAll({ populate: true, windowTypes: ['normal'] });
+    wins.sort((a, b) => (b.focused ? 1 : 0) - (a.focused ? 1 : 0));
+    return wins.map((w) => {
+      const tabs = (w.tabs || []).slice().sort((a, b) => a.index - b.index);
+      const cur = tabs.find((t) => t.active);
+      return { windowId: w.id, current: cur ? cur.index + 1 : 1, tabs: tabs.map((t) => ({ index: t.index + 1, url: t.url || '', title: t.title || '' })) };
+    });
+  },
+  async closeTab({ windowId, index }) { await browser.tabs.remove((await tabAt(windowId, index)).id); return true; },
+  async setURL({ windowId, index, url }) { await browser.tabs.update((await tabAt(windowId, index)).id, { url }); return true; },
+  async showTab({ windowId, index }) { await browser.tabs.update((await tabAt(windowId, index)).id, { active: true }); return true; },
+  // Runs source text in the tab's top frame, in this extension's isolated world: it shares the page's
+  // DOM, and pages' content security policies do not apply to it (they block eval in the page's own
+  // world). Console, network and dialogs come from the page-world hooks (hooks.js). Returns the
+  // result as a string, or a { code } the engine turns into the same errors as AppleScript's.
+  async run({ windowId, index, source, expectCount = 0 }) {
+    let tabs;
+    try { tabs = await browser.tabs.query({ windowId }); } catch (e) { return { code: 'NOWINDOW' }; }
+    if (!tabs.length) return { code: 'NOWINDOW' };
+    if ((expectCount > 0 && tabs.length !== expectCount) || index > tabs.length) return { code: 'COUNT' };
+    const tab = tabs.find((t) => t.index === index - 1);
+    if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
+    if (!(await allowedOn(tab.url))) return { code: 'NOACCESS', host: new URL(tab.url).host };
+    let out;
+    try { out = await browser.tabs.executeScript(tab.id, { code: source }); } catch (e) { return { code: 'NOVALUE', detail: String((e && e.message) || e) }; }
+    const v = out && out[0];
+    if (v === undefined || v === null) return { code: 'NOVALUE' };
+    return { value: typeof v === 'string' ? v : JSON.stringify(v) };
+  },
   async ping() { const m = browser.runtime.getManifest(); return { pong: true, version: m.version, manifest: m.manifest_version }; }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The tab at a 1-based index in a window.
+async function tabAt(windowId, index) {
+  const tabs = await browser.tabs.query({ windowId });
+  const tab = tabs.find((t) => t.index === index - 1);
+  if (!tab) throw new Error(`There is no tab ${index} in that window.`);
+  return tab;
+}
+
+// Whether the user has let this extension act on url's site. Safari grants access one site at a
+// time, and on a site not yet allowed it leaves scripts waiting instead of failing, so ask first.
+async function allowedOn(url) {
+  let host;
+  try { host = new URL(url).hostname; } catch (e) { return false; }
+  let all;
+  try { all = await Promise.race([browser.permissions.getAll(), sleep(2000).then(() => null)]); } catch (e) { all = null; }
+  if (!all) return false;
+  return (all.origins || []).some((o) => {
+    if (o === '<all_urls>' || o === '*://*/*') return true;
+    const m = o.match(/^[^:]+:\/\/(\*\.)?([^/]+)\//);
+    if (!m) return false;
+    return host === m[2] || (!!m[1] && host.endsWith('.' + m[2])) || m[2] === '*';
+  });
+}
+
+// Page-world capture (hooks.js) in every frame from document_start, so console messages and
+// requests made while a page loads are recorded too.
+async function registerHooks() {
+  if (!browser.scripting || !browser.scripting.registerContentScripts) return;
+  try {
+    const have = await browser.scripting.getRegisteredContentScripts({ ids: ['safari-app-hooks'] });
+    if (have && have.length) return;
+  } catch (e) {}
+  try {
+    await browser.scripting.registerContentScripts([{
+      id: 'safari-app-hooks', js: ['hooks.js'], matches: ['<all_urls>'],
+      runAt: 'document_start', allFrames: true, world: 'MAIN'
+    }]);
+  } catch (e) { console.warn('[bridge] could not register page hooks:', String((e && e.message) || e)); }
+}
+registerHooks();
 const api = async (method, path, body) => {
   const r = await native({ action: 'api', method, path, body, launch: false });
   if (!r || r.error) throw new Error((r && r.error) || 'The app did not answer.');

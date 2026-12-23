@@ -208,61 +208,85 @@ export function pageRuntime(tabId, cfg) {
     S.console.push({ level: level, text: text, ts: Date.now() });
     if (S.console.length > 2000) S.console.splice(0, S.console.length - 2000);
   }
-  ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
-    var orig = console[level];
-    if (typeof orig !== 'function') return;
-    console[level] = function () {
-      try { pushLog(level, Array.prototype.map.call(arguments, logArg).join(' ')); } catch (e) {}
-      return orig.apply(console, arguments);
-    };
-  });
-  window.addEventListener('error', function (ev) {
-    if (ev && ev.message) pushLog('exception', ev.message + (ev.filename ? ' (' + ev.filename + ':' + ev.lineno + ':' + ev.colno + ')' : ''));
-    else if (ev && ev.target && ev.target !== window && (ev.target.src || ev.target.href)) pushLog('error', 'Failed to load resource: ' + (ev.target.src || ev.target.href));
-  }, true);
-  window.addEventListener('unhandledrejection', function (ev) {
-    pushLog('exception', 'Unhandled promise rejection: ' + logArg(ev.reason));
-  });
-
   function pushNet(rec) {
     S.net.push(rec);
     if (S.net.length > 2000) S.net.splice(0, S.net.length - 2000);
     return rec;
   }
   function absURL(u) { try { return new URL(u, location.href).href; } catch (e) { return String(u); } }
-  if (typeof window.fetch === 'function') {
-    var origFetch = window.fetch;
-    window.fetch = function (input, init) {
-      var rec = null;
-      try {
-        var url = typeof input === 'string' ? input : (input && input.url) || String(input);
-        var method = (init && init.method) || (input && input.method) || 'GET';
-        rec = pushNet({ url: absURL(url), method: String(method).toUpperCase(), type: 'fetch', ts: Date.now(), t0: performance.now() });
-      } catch (e) {}
-      var p = origFetch.apply(this, arguments);
-      if (rec) p.then(function (r) { rec.status = r.status; rec.dur = Math.round(performance.now() - rec.t0); },
-                      function (e) { rec.error = S.errStr(e); rec.dur = Math.round(performance.now() - rec.t0); });
-      return p;
-    };
-  }
-  if (typeof XMLHttpRequest !== 'undefined') {
-    var xo = XMLHttpRequest.prototype.open, xs = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open = function (method, url) {
-      try { this.__safariAppRec = { url: absURL(url), method: String(method).toUpperCase(), type: 'xhr' }; } catch (e) {}
-      return xo.apply(this, arguments);
-    };
-    XMLHttpRequest.prototype.send = function () {
-      var rec = this.__safariAppRec, x = this;
-      if (rec) {
-        rec.ts = Date.now(); rec.t0 = performance.now();
-        pushNet(rec);
-        x.addEventListener('loadend', function () {
-          rec.status = x.status; rec.dur = Math.round(performance.now() - rec.t0);
-          if (!x.status) rec.error = 'failed';
-        });
+  if (S.cfg.isolated) {
+    // Extension transport: this runtime runs in the extension's isolated world, where wrapping
+    // console, fetch and dialogs would not touch the page's own. The extension's page-world script
+    // (src/page-hooks.js) wraps them there and sends what it sees as '__safariAppHook' events.
+    var pending = {};
+    document.addEventListener('__safariAppHook', function (ev) {
+      var r; try { r = JSON.parse(ev.detail); } catch (e) { return; }
+      if (!r) return;
+      if (r.k === 'log') pushLog(r.level, r.text);
+      else if (r.k === 'note') S.notes.push(r.text);
+      else if (r.k === 'net') {
+        pending[r.id] = pushNet({ url: r.url, method: r.method, type: r.type, ts: r.ts });
+      } else if (r.k === 'netEnd' && pending[r.id]) {
+        var rec = pending[r.id]; delete pending[r.id];
+        if (r.status !== undefined) rec.status = r.status;
+        if (r.error) rec.error = r.error;
+        rec.dur = r.dur;
       }
-      return xs.apply(this, arguments);
-    };
+    });
+    // Also asks the page-world script to replay what it saw before this runtime arrived.
+    try { document.dispatchEvent(new CustomEvent('__safariAppCfg', { detail: JSON.stringify({ app: S.cfg.app, dialogs: S.cfg.dialogs }) })); } catch (e) {}
+  } else {
+    ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
+      var orig = console[level];
+      if (typeof orig !== 'function') return;
+      console[level] = function () {
+        try { pushLog(level, Array.prototype.map.call(arguments, logArg).join(' ')); } catch (e) {}
+        return orig.apply(console, arguments);
+      };
+    });
+    window.addEventListener('error', function (ev) {
+      if (ev && ev.message) pushLog('exception', ev.message + (ev.filename ? ' (' + ev.filename + ':' + ev.lineno + ':' + ev.colno + ')' : ''));
+      else if (ev && ev.target && ev.target !== window && (ev.target.src || ev.target.href)) pushLog('error', 'Failed to load resource: ' + (ev.target.src || ev.target.href));
+    }, true);
+    window.addEventListener('unhandledrejection', function (ev) {
+      pushLog('exception', 'Unhandled promise rejection: ' + logArg(ev.reason));
+    });
+
+    if (typeof window.fetch === 'function') {
+      var origFetch = window.fetch;
+      window.fetch = function (input, init) {
+        var rec = null;
+        try {
+          var url = typeof input === 'string' ? input : (input && input.url) || String(input);
+          var method = (init && init.method) || (input && input.method) || 'GET';
+          rec = pushNet({ url: absURL(url), method: String(method).toUpperCase(), type: 'fetch', ts: Date.now(), t0: performance.now() });
+        } catch (e) {}
+        var p = origFetch.apply(this, arguments);
+        if (rec) p.then(function (r) { rec.status = r.status; rec.dur = Math.round(performance.now() - rec.t0); },
+                        function (e) { rec.error = S.errStr(e); rec.dur = Math.round(performance.now() - rec.t0); });
+        return p;
+      };
+    }
+    if (typeof XMLHttpRequest !== 'undefined') {
+      var xo = XMLHttpRequest.prototype.open, xs = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        try { this.__safariAppRec = { url: absURL(url), method: String(method).toUpperCase(), type: 'xhr' }; } catch (e) {}
+        return xo.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.send = function () {
+        var rec = this.__safariAppRec, x = this;
+        if (rec) {
+          rec.ts = Date.now(); rec.t0 = performance.now();
+          pushNet(rec);
+          x.addEventListener('loadend', function () {
+            rec.status = x.status; rec.dur = Math.round(performance.now() - rec.t0);
+            if (!x.status) rec.error = 'failed';
+          });
+        }
+        return xs.apply(this, arguments);
+      };
+    }
+
   }
 
   // Lets the server tell "this page is about to be replaced" apart from "nothing happened".
@@ -270,21 +294,23 @@ export function pageRuntime(tabId, cfg) {
   window.addEventListener('pagehide', function () { S.unloading = Date.now(); });
   window.addEventListener('pageshow', function (ev) { if (ev.persisted) S.unloading = 0; });
 
-  // Blocking dialogs would freeze Safari's scripting channel, so they are answered automatically.
-  function dialogStub(kind, answer) {
-    return function (msg) {
-      var text = '[' + (S.cfg.app || 'SAFARI_APP') + '] ' + kind + '(' + JSON.stringify(msg === undefined ? '' : String(msg)) + ') was answered automatically with ' + JSON.stringify(answer);
-      pushLog('warn', text);
-      S.notes.push(text);
-      return answer;
-    };
+  if (!S.cfg.isolated) {
+    // Blocking dialogs would freeze Safari's scripting channel, so they are answered automatically.
+    function dialogStub(kind, answer) {
+      return function (msg) {
+        var text = '[' + (S.cfg.app || 'SAFARI_APP') + '] ' + kind + '(' + JSON.stringify(msg === undefined ? '' : String(msg)) + ') was answered automatically with ' + JSON.stringify(answer);
+        pushLog('warn', text);
+        S.notes.push(text);
+        return answer;
+      };
+    }
+    var accept = S.cfg.dialogs === 'accept';
+    try {
+      window.alert = dialogStub('alert', undefined);
+      window.confirm = dialogStub('confirm', accept);
+      window.prompt = dialogStub('prompt', accept ? '' : null);
+    } catch (e) {}
   }
-  var accept = S.cfg.dialogs === 'accept';
-  try {
-    window.alert = dialogStub('alert', undefined);
-    window.confirm = dialogStub('confirm', accept);
-    window.prompt = dialogStub('prompt', accept ? '' : null);
-  } catch (e) {}
 
   // ---------- element helpers ----------
   S.ref = function (el) {

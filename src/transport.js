@@ -19,7 +19,9 @@
 //   run(windowId, index, source, expectCount?)
 //                                          run JavaScript in the tab's top frame; returns its string
 //                                          result. Throws code COUNT when the tab list changed
-//                                          (expectCount > 0 and the window has a different count).
+//                                          (expectCount > 0 and the window has a different count),
+//                                          NOVALUE when the tab cannot run scripts, and (extension
+//                                          only) NOACCESS when the user has not allowed the site.
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -56,8 +58,10 @@ export function findServerFile(env = process.env, home = homedir()) {
   return hit || null;
 }
 
-// Reaches Safari through the app and its Safari extension (see bridge.js). Only opening a tab works
-// so far; the other methods say so instead of falling back silently.
+// Reaches Safari through the app and its Safari extension (see bridge.js). Window ids are the
+// extension's, not AppleScript's, so the two transports' ids must not be mixed. Page scripts run in
+// the extension's isolated world (see run in app/extension/web/background.js), so Session tells the
+// runtime to take console, network and dialog records from the page-world hooks (src/page-hooks.js).
 export class ExtensionTransport {
   constructor({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
     this.env = env;
@@ -104,22 +108,38 @@ export class ExtensionTransport {
   async version() { const r = await this.job('ping'); return `extension ${r.version}`; }
   // Opens a tab through the extension. Returns { tabId, windowId, index (0-based), url }.
   openTab({ url = 'about:blank', active = true, windowId } = {}) { return this.job('newTab', { url, active, windowId }); }
-  // The interface's newTab: a 1-based index, like AppleScript's.
-  async newTab(windowId) { return (await this.openTab({ windowId })).index + 1; }
 
-  unsupported(what) {
-    return Promise.reject(new SafariError(`The extension transport cannot ${what} yet. Use SAFARI_APP_TRANSPORT=applescript.`, 'NOT_SUPPORTED'));
+  async newWindow(width = 1280, height = 900, { x = -1, y = -1 } = {}) {
+    return (await this.job('newWindow', { width, height, x, y })).windowId;
   }
-  newWindow() { return this.unsupported('open a window'); }
-  reveal() { return this.unsupported('show a window'); }
-  raise() { return this.unsupported('bring a window forward'); }
-  windowBounds() { return this.unsupported('size a window'); }
-  listTabs() { return this.unsupported('list tabs'); }
-  allTabs() { return this.unsupported('list tabs'); }
-  closeTab() { return this.unsupported('close tabs'); }
-  setURL() { return this.unsupported('navigate'); }
-  showTab() { return this.unsupported('switch tabs'); }
-  run() { return this.unsupported('run scripts in pages'); }
+  // Safari's extension API cannot tell whether other windows cover this one; nothing to do.
+  async reveal() { return { moved: false }; }
+  raise(windowId) { return this.job('raise', { windowId }); }
+  windowBounds(windowId, width, height) { return this.job('windowBounds', { windowId, width, height }); }
+  listTabs(windowId) { return this.job('listTabs', { windowId }); }
+  allTabs() { return this.job('allTabs'); }
+  async newTab(windowId) { return (await this.openTab({ windowId, active: false })).index + 1; }
+  closeTab(windowId, index) { return this.job('closeTab', { windowId, index }); }
+  setURL(windowId, index, url) { return this.job('setURL', { windowId, index, url }); }
+  showTab(windowId, index) { return this.job('showTab', { windowId, index }); }
+
+  async run(windowId, index, source, expectCount = 0) {
+    const r = await this.job('run', { windowId, index, source, expectCount }, 50000);
+    if (r && typeof r.value === 'string') return r.value;
+    const code = (r && r.code) || 'NOVALUE';
+    if (code === 'NOWINDOW') throw new SafariError('The Safari automation window was closed.', 'NOWINDOW');
+    if (code === 'COUNT') throw new SafariError('The tab list changed.', 'COUNT');
+    if (code === 'NOACCESS') {
+      throw new SafariError(
+        `${SAFARI_APP.name} is not allowed on ${r.host || 'this site'} yet. Ask the user to allow it: in Safari, click the ${SAFARI_APP.name} button in the toolbar on that page, or open Safari Settings > Websites > ${SAFARI_APP.name} and set the site to Allow.`,
+        'NOACCESS'
+      );
+    }
+    throw new SafariError(
+      'This tab cannot run scripts right now (an empty start page, a PDF, an error page, or a page still loading). Navigate it to a web page first.',
+      'NOVALUE'
+    );
+  }
 }
 
 // The transport for this process, chosen with SAFARI_APP_TRANSPORT (default: applescript).

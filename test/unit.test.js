@@ -500,10 +500,47 @@ test('extension transport opens a tab through the app', async () => {
   assert.deepEqual(tab, { tabId: 42, windowId: 3, index: 1, url: 'https://example.com' });
   assert.deepEqual(seen[0], ['POST', '/api/bridge/submit', 'tok']);
   assert.equal((await t.status()).connected, true);
-  await assert.rejects(t.run(1, 1, '1'), (e) => e.code === 'NOT_SUPPORTED');
   // No extension polling: the job fails with a clear message instead of hanging.
   await assert.rejects(new ExtensionTransport({ env: { SAFARI_APP_SERVER_FILE: join(group, 'server.json') }, fetchImpl }).job('ping', {}, 50), /did not finish|not connected/);
   // No app: a plain "not running".
   await assert.rejects(new ExtensionTransport({ env: { SAFARI_APP_SERVER_FILE: join(dir, 'missing.json') } }).openTab(), (e) => e.code === 'NOT_RUNNING');
   hub.close();
+});
+
+test('extension transport: page scripts and their errors match AppleScript\'s', async () => {
+  const { ExtensionTransport } = await import('../src/transport.js');
+  const t = new ExtensionTransport({ env: {} });
+  const calls = [];
+  let answer;
+  t.job = async (op, args) => { calls.push([op, args]); return answer; };
+  answer = { value: 'hello' };
+  assert.equal(await t.run(7, 2, '1+1', 3), 'hello');
+  assert.deepEqual(calls[0], ['run', { windowId: 7, index: 2, source: '1+1', expectCount: 3 }]);
+  for (const code of ['NOWINDOW', 'COUNT', 'NOVALUE', 'NOACCESS']) {
+    answer = { code, host: 'example.com' };
+    await assert.rejects(t.run(7, 1, 'x'), (e) => e.code === code);
+  }
+  answer = { code: 'NOACCESS', host: 'example.com' };
+  await assert.rejects(t.run(7, 1, 'x'), /not allowed on example\.com/);
+  answer = { windowId: 99 };
+  assert.equal(await t.newWindow(800, 600), 99);
+  assert.deepEqual(calls.at(-1), ['newWindow', { width: 800, height: 600, x: -1, y: -1 }]);
+  answer = { tabId: 5, windowId: 99, index: 2, url: 'about:blank' };
+  assert.equal(await t.newTab(99), 3);
+  assert.deepEqual(await t.reveal(99), { moved: false });
+});
+
+test('session tells the runtime to use page-world hooks only on the extension transport', async () => {
+  const { ExtensionTransport, AppleScriptTransport } = await import('../src/transport.js');
+  const { Session } = await import('../src/session.js');
+  assert.equal(new Session({ name: 'iso-a', transport: new ExtensionTransport({ env: {} }) }).cfg.isolated, true);
+  assert.equal(new Session({ name: 'iso-b', transport: new AppleScriptTransport() }).cfg.isolated, false);
+});
+
+test('page hooks are a self-contained script without eval', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/page-hooks.js', import.meta.url), 'utf8');
+  assert.doesNotThrow(() => new Function(src));
+  assert.doesNotMatch(src, /\beval\(|new Function/);
+  assert.match(src, /__safariAppHook/);
 });

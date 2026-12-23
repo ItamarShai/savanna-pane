@@ -35,7 +35,9 @@ export class Session {
     }
     this.allow = list(env.SAFARI_APP_ALLOWED_DOMAINS);
     this.block = list(env.SAFARI_APP_BLOCKED_DOMAINS);
-    this.cfg = { app: SAFARI_APP.name, dialogs: env.SAFARI_APP_DIALOGS === 'accept' ? 'accept' : 'dismiss', indicator: env.SAFARI_APP_INDICATOR !== '0' };
+    this.cfg = { app: SAFARI_APP.name, dialogs: env.SAFARI_APP_DIALOGS === 'accept' ? 'accept' : 'dismiss', indicator: env.SAFARI_APP_INDICATOR !== '0',
+      // The extension runs page scripts in its isolated world; see ExtensionTransport.
+      isolated: this.transport.name === 'extension' };
     this.size = (env.SAFARI_APP_WINDOW_SIZE || '1280x900').split('x').map(Number);
     const pos = String(env.SAFARI_APP_WINDOW_POS || '').split(',').map(Number);
     this.place = { x: pos.length === 2 && pos.every(Number.isFinite) ? pos[0] : -1, y: pos.length === 2 && pos.every(Number.isFinite) ? pos[1] : -1, keepFront: Number(env.SAFARI_APP_KEEP_FRONT) || 0 };

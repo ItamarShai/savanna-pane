@@ -51,6 +51,7 @@ cp -R app/extension/web/ "$EXT/Contents/Resources/"
 sed 's#<script src="ui.js"></script>#<script src="transport.js"></script>\
 <script src="ui.js"></script>#' src/chat.html > "$EXT/Contents/Resources/sidebar.html"
 cp src/chat-ui.js "$EXT/Contents/Resources/ui.js"
+cp src/page-hooks.js "$EXT/Contents/Resources/hooks.js"
 sed -i '' "s/__VERSION__/$VERSION/g" "$EXT/Contents/Resources/manifest.json"
 # Put the name from brand.json into the extension's pages and scripts.
 for f in "$EXT"/Contents/Resources/*.js "$EXT"/Contents/Resources/*.json "$EXT"/Contents/Resources/*.html; do fill "$f"; done
