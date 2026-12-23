@@ -35,7 +35,7 @@ works with a Claude subscription through Claude Code, and with any other MCP cli
 2. **Get the code and the command:**
 
    ```bash
-   git clone <repository URL>
+   git clone https://github.com/ItamarShai/claudpanion
    cd claudpanion
    npm link
    ```

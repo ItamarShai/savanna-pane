@@ -3,7 +3,7 @@
   "name": "Claudpanion",
   "id": "claudpanion",
   "bundleId": "com.claudpanion.app",
-  "repository": "",
+  "repository": "https://github.com/ItamarShai/claudpanion",
   "homepage": "",
   "basedOn": {
     "name": "safari-mcp",

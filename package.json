@@ -37,5 +37,9 @@
     "macos"
   ],
   "license": "MIT",
-  "author": "Based on safari-mcp by Philip Glenn"
+  "author": "Based on safari-mcp by Philip Glenn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ItamarShai/claudpanion.git"
+  }
 }
