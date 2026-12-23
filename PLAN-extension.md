@@ -77,6 +77,21 @@ Claude Code ──MCP stdio──> safari-mcp serve ──local socket──> Br
   whether `world: MAIN` injection works.
 - **Go if:** median op under 100 ms, the loop survives 10 minutes idle, and MAIN-world injection works.
   If the service worker is suspended, try a persistent background page (macOS only) before giving up.
+- **Results (2026-12-23): go.**
+  - Opening a tab end to end (CLI → app → extension → Safari) takes 0.2–0.35 s including Node's
+    startup; the op itself has not been timed separately yet.
+  - The MV3 service worker was suspended after about 50 s idle, for up to 21 minutes. Safari rejects
+    `persistent: true` in MV3, so the extension now uses MV2 with a persistent background page: it
+    polled every 25 s with no gaps through a 10-minute idle test.
+  - `browser.scripting.executeScript({ world: 'MAIN' })` works under MV2. On Wikipedia it saw the
+    page's own `mw` and not the isolated world's globals (3 ms); on GitHub, with a strict CSP, it ran
+    in the page's world too (81 ms). The `<script>`-tag fallback was not needed and its test was
+    inconclusive.
+  - Safari grants access per site. On a site not yet allowed, every injection, and even
+    `tabs.get`/`permissions.contains` for that tab, waits silently instead of failing. Stage 2 must
+    check access up front (with a short timeout) and fail fast with "allow SAFARI_APP on this site".
+  - Not yet measured: surviving sleep and Safari restarts (unsigned extensions are switched off on
+    each restart until signing), and `captureVisibleTab`.
 
 ### 2. Pages through the extension
 - Register `pageRuntime` as a MAIN-world content script at `document_start` in all frames.

@@ -44,6 +44,63 @@ const OPS = {
     const tab = await browser.tabs.create(opts);
     return { tabId: tab.id, windowId: tab.windowId, index: tab.index, url: tab.url || opts.url };
   },
+  // Test op (stage 1 spike): tries each way of running code in the page's own (MAIN) world and
+  // reports what each could see. window.__pageMark is set by the test in the page's world, and
+  // window.__isoMark in the extension's isolated world: MAIN-world code must see only the first.
+  async probeMain({ tabId, global = '__pageMark' }) {
+    const out = {};
+    // pageGlobal: a variable the page's own scripts define (e.g. "mw" on Wikipedia).
+    const see = (name) => ({
+      pageGlobal: typeof window[name],
+      isoMark: window.__isoMark === undefined ? null : window.__isoMark,
+      hasBrowser: typeof browser !== 'undefined'
+    });
+    const attempt = async (name, fn) => {
+      const t0 = Date.now();
+      const limit = new Promise((_, no) => setTimeout(() => no(new Error('no answer in 5 s')), 5000));
+      try { out[name] = { value: await Promise.race([fn(), limit]) }; } catch (e) { out[name] = { error: String((e && e.message) || e) }; }
+      out[name].ms = Date.now() - t0;
+    };
+    await attempt('isolatedMark', async () => (await browser.tabs.executeScript(tabId, { code: 'window.__isoMark = "iso"; true' }))[0]);
+    out.hasScriptingApi = !!browser.scripting;
+    await attempt('scriptingMain', async () => {
+      if (!browser.scripting) throw new Error('no browser.scripting');
+      const [r] = await browser.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: see, args: [global] });
+      return r && r.result;
+    });
+    await attempt('scriptingIsolated', async () => {
+      if (!browser.scripting) throw new Error('no browser.scripting');
+      const [r] = await browser.scripting.executeScript({ target: { tabId }, func: see, args: [global] });
+      return r && r.result;
+    });
+    // Classic fallback: an isolated content script adds a <script> to the page and reads back
+    // what it saw through a DOM attribute. Inline text first, then a src from the extension.
+    const viaTag = (kind) => browser.tabs.executeScript(tabId, { code: `(async () => {
+      const root = document.documentElement, key = 'data-safari-app-probe';
+      root.removeAttribute(key);
+      const s = document.createElement('script');
+      ${kind === 'inline'
+        ? `s.textContent = 'document.documentElement.setAttribute(' + JSON.stringify(key) + ', JSON.stringify((' + ${JSON.stringify(String(see))} + ')(' + ${JSON.stringify(JSON.stringify(global))} + ')))';`
+        : `s.src = ${JSON.stringify(browser.runtime.getURL('probe-main.js'))}; s.dataset.global = ${JSON.stringify(global)};`}
+      const loaded = new Promise((r) => { s.onload = () => r('load'); s.onerror = () => r('error'); setTimeout(() => r('timeout'), 1500); });
+      (document.head || root).appendChild(s);
+      const how = ${kind === 'inline' ? "'inline'" : 'await loaded'};
+      s.remove();
+      const v = root.getAttribute(key); root.removeAttribute(key);
+      return { how, saw: v ? JSON.parse(v) : null };
+    })()` }).then((r) => r[0]);
+    await attempt('inlineTag', () => viaTag('inline'));
+    await attempt('srcTag', () => viaTag('src'));
+    return out;
+  },
+  // Test op: what Safari says the extension may access, and the tab's state.
+  async access({ tabId }) {
+    const tab = await browser.tabs.get(tabId);
+    const all = await browser.permissions.getAll();
+    let origin = null, allowed = null;
+    try { origin = new URL(tab.url).origin + '/*'; allowed = await browser.permissions.contains({ origins: [origin] }); } catch (e) { allowed = String(e); }
+    return { url: tab.url, status: tab.status, origin, allowed, granted: all };
+  },
   async ping() { const m = browser.runtime.getManifest(); return { pong: true, version: m.version, manifest: m.manifest_version }; }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
