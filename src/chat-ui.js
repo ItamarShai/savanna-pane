@@ -151,6 +151,11 @@
       o.text = 'Safari needs permission to let this app read and click pages. You only do this once.';
       o.steps = ['In Safari, open the Safari menu and choose Settings.', 'Click Advanced and tick "Show features for web developers".', 'Click the Developer tab that appears and tick "Allow JavaScript from Apple Events".'];
       o.button = 'Open Safari';
+    } else if (mode === 'safari' && gateCode === 'NO_EXTENSION') {
+      o.title = 'Turn on the Safari extension';
+      o.text = '{{SAFARI_APP}} works through its Safari extension. You only do this once.';
+      o.steps = ['In Safari, open the Safari menu and choose Settings.', 'Click Extensions and tick {{SAFARI_APP}}.', 'Then click the {{SAFARI_APP}} button in Safari\'s toolbar on any page to open the side panel.'];
+      o.button = 'Check again';
     } else if (mode === 'safari' && gateCode === 'TIMEOUT') {
       // The first check waits while macOS asks for permission, so a slow answer looks like a timeout.
       o.title = 'Waiting for Safari';

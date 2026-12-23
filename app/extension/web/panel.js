@@ -1,19 +1,63 @@
-// Runs in the page when the toolbar button is clicked: shows or hides the SAFARI_APP panel,
-// and reads the page for it. The page's own scripts cannot see the panel or this code.
+// Runs in the page when the toolbar button is clicked, and again after each page load in a tab whose
+// panel is open: shows or hides the SAFARI_APP panel, docked at the right edge like a browser side
+// panel, and reads the page for it. The page's own scripts cannot see the panel or this code.
 (() => {
   if (window.__safariAppPanel) { window.__safariAppPanel.toggle(); return; }
   const tabId = window.__safariAppTab;
+  // Set by the background script when it reopens the panel after a page load.
+  const reopening = window.__safariAppReopen === true;
+  // The width is the user's: dragged on the left edge, kept in the extension's storage so every page
+  // and tab gets the same, between MIN and MAX_SHARE of the window.
+  const MIN = 300, MAX_SHARE = 0.7;
+  let width = 400;
+  const clamp = (w) => Math.round(Math.max(MIN, Math.min(w, window.innerWidth * MAX_SHARE)));
   const host = document.createElement('div');
-  host.style.cssText = 'all: initial; position: fixed; top: 10px; right: 10px; bottom: 10px; width: 400px; ' +
-    'max-width: calc(100vw - 20px); z-index: 2147483647; border-radius: 14px; overflow: hidden; ' +
-    'box-shadow: 0 10px 40px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.08);';
+  host.style.cssText = 'all: initial; position: fixed; top: 0; right: 0; bottom: 0; width: ' + width + 'px; ' +
+    'max-width: 100vw; z-index: 2147483647; background: #faf9f5; ' +
+    'border-left: 1px solid rgba(0, 0, 0, 0.12); box-shadow: -2px 0 12px rgba(0, 0, 0, 0.06);';
   const root = host.attachShadow({ mode: 'closed' });
   const frame = document.createElement('iframe');
   frame.src = browser.runtime.getURL('sidebar.html') + '#tab=' + tabId;
   frame.title = '{{SAFARI_APP}}';
   frame.style.cssText = 'border: 0; width: 100%; height: 100%; display: block;';
   root.appendChild(frame);
+
+  // The resize handle: a thin strip on the panel's left edge. While dragging, a cover over the
+  // whole window keeps the mouse from being swallowed by the panel's frame or the page.
+  const grip = document.createElement('div');
+  grip.title = 'Drag to resize';
+  grip.style.cssText = 'position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; z-index: 1;';
+  const cover = document.createElement('div');
+  cover.style.cssText = 'position: fixed; inset: 0; cursor: col-resize; display: none; z-index: 2;';
+  root.appendChild(grip);
+  root.appendChild(cover);
+  const setWidth = (w) => { width = clamp(w); host.style.width = width + 'px'; if (host.style.display !== 'none') dock(true); };
+  grip.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    cover.style.display = 'block';
+    const move = (ev) => setWidth(window.innerWidth - ev.clientX);
+    const up = () => {
+      cover.style.display = 'none';
+      window.removeEventListener('mousemove', move, true);
+      window.removeEventListener('mouseup', up, true);
+      try { browser.storage.local.set({ panelWidth: width }); } catch (err) {}
+    };
+    window.addEventListener('mousemove', move, true);
+    window.addEventListener('mouseup', up, true);
+  });
+  grip.addEventListener('dblclick', () => { setWidth(400); try { browser.storage.local.set({ panelWidth: width }); } catch (err) {} });
   document.documentElement.appendChild(host);
+
+  // Docking: narrow the page by the panel's width so the panel sits beside it instead of covering
+  // it. The page's own inline values are put back when the panel closes. Fixed-position parts of
+  // some pages (headers, chat bubbles) may still reach under the panel.
+  const html = document.documentElement;
+  const saved = { width: html.style.getPropertyValue('width'), widthP: html.style.getPropertyPriority('width') };
+  const dock = (on) => {
+    if (on && window.innerWidth > width + 320) html.style.setProperty('width', 'calc(100% - ' + width + 'px)', 'important');
+    else if (saved.width) html.style.setProperty('width', saved.width, saved.widthP);
+    else html.style.removeProperty('width');
+  };
 
   // The page's address, title, highlighted text and main text, read fresh each time.
   function collect() {
@@ -29,9 +73,16 @@
   });
   const show = (on) => {
     host.style.display = on ? '' : 'none';
+    dock(on);
+    // Tells the background script whether to bring the panel back after the next page load.
+    try { browser.runtime.sendMessage({ type: 'panelState', open: on }).catch(() => {}); } catch (e) {}
     try { frame.contentWindow.postMessage({ safariApp: on ? 'shown' : 'hidden' }, '*'); } catch (e) {}
   };
   window.__safariAppPanel = { toggle() { show(host.style.display === 'none'); } };
+  show(true);
+  if (reopening) delete window.__safariAppReopen;
+  window.addEventListener('resize', () => setWidth(width));
+  try { browser.storage.local.get('panelWidth').then((r) => { if (r && r.panelWidth) setWidth(r.panelWidth); }).catch(() => {}); } catch (e) {}
 
   // The direct line from the panel's frame: close it, or read the page for it. Only messages that
   // really come from our own frame count; the page cannot pose as it.

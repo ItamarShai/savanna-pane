@@ -13,20 +13,40 @@ const injectFile = (tabId, file) => browser.scripting
   ? browser.scripting.executeScript({ target: { tabId }, files: [file] })
   : browser.tabs.executeScript(tabId, { file });
 
+// Tabs whose panel is open. The panel reports when it opens or closes; after a page load in one of
+// these tabs the panel is put back, so it stays beside the pages you browse, as a side panel would.
+const panelTabs = new Set();
+async function openPanel(tabId, reopen) {
+  await injectFunc(tabId, (id, again) => { window.__safariAppTab = id; if (again) window.__safariAppReopen = true; }, [tabId, !!reopen]);
+  await injectFile(tabId, 'panel.js');
+}
 toolbarButton.onClicked.addListener(async (tab) => {
   try {
-    await injectFunc(tab.id, (id) => { window.__safariAppTab = id; }, [tab.id]);
-    await injectFile(tab.id, 'panel.js');
+    await openPanel(tab.id, false);
   } catch (e) {
     // Safari's own pages (start page, settings, PDFs) cannot hold a panel: open the app instead.
     native({ action: 'open' }).catch(() => {});
   }
 });
+browser.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.status !== 'complete' || !panelTabs.has(tabId)) return;
+  if (!/^(https?|file):/i.test(tab.url || '')) return;
+  // A page that already has the panel (a same-page change) answers toggle; skip it.
+  injectFunc(tabId, () => !!window.__safariAppPanel, []).then((r) => {
+    const has = Array.isArray(r) ? (r[0] && (r[0].result !== undefined ? r[0].result : r[0])) : false;
+    if (!has) return openPanel(tabId, true);
+  }).catch(() => {});
+});
+browser.tabs.onRemoved.addListener((tabId) => panelTabs.delete(tabId));
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== 'object') return;
   // Only this extension's own parts can send these: web pages have no access to runtime messages.
   if (!sender || sender.id !== browser.runtime.id) return;
+  if (msg.type === 'panelState' && sender.tab) {
+    if (msg.open) panelTabs.add(sender.tab.id); else panelTabs.delete(sender.tab.id);
+    return;
+  }
   if (msg.type === 'native') return native(msg.msg);
   if (msg.type === 'getContext') return browser.tabs.sendMessage(msg.tabId, { type: 'collect' });
   if (msg.type === 'closePanel') return browser.tabs.sendMessage(msg.tabId, { type: 'close' });

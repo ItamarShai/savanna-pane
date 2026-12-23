@@ -267,7 +267,9 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     PATH: withClaudePath(process.env.PATH),
     // Put the browsing window to the right of the chat, and keep the chat in front of it.
     SAFARI_APP_WINDOW_POS: `${chatWidth},30`,
-    SAFARI_APP_WINDOW_SIZE: process.env.SAFARI_APP_WINDOW_SIZE || `${Math.max(700, Math.min(1280, sw - chatWidth))}x${Math.max(500, Math.min(900, sh - 10))}`
+    SAFARI_APP_WINDOW_SIZE: process.env.SAFARI_APP_WINDOW_SIZE || `${Math.max(700, Math.min(1280, sw - chatWidth))}x${Math.max(500, Math.min(900, sh - 10))}`,
+    // The app drives Safari through its own extension (the panel's way in), not AppleScript.
+    SAFARI_APP_TRANSPORT: process.env.SAFARI_APP_TRANSPORT || (app ? 'extension' : 'applescript')
   };
   const transport = createTransport(env);
   const state = { sessionId: null, tools: {}, streamed: false, pageSent: '', app };
@@ -311,6 +313,20 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   const safariCheck = () => checking || (checking = safariProbe().finally(() => { checking = null; }));
   async function safariProbe() {
     if (safariOk) return { ok: true };
+    // Through the extension, Safari will not run scripts in a blank tab, so a working connection
+    // is the check: the extension answering means pages can be driven.
+    if (transport.name === 'extension') {
+      try {
+        await transport.version();
+        safariOk = true;
+        return { ok: true };
+      } catch (e) {
+        return {
+          ok: false, code: 'NO_EXTENSION',
+          message: `The ${SAFARI_APP.name} Safari extension is not connected. In Safari, open Settings > Extensions and turn on ${SAFARI_APP.name}.`
+        };
+      }
+    }
     try {
       if (!probe) probe = new Session({ env: { ...env, SAFARI_APP_WINDOW_POS: '', SAFARI_APP_SHOW_FOR: '' } });
       await probe.ensureGroup(true);
