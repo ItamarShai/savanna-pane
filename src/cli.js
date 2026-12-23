@@ -8,30 +8,38 @@ import { TOOLS, callTool } from './tools.js';
 import { serve, PKG } from './mcp.js';
 import { runWithClaudeCode, runWithAPI } from './agent.js';
 import { startChat } from './chat.js';
-import * as safari from './safari.js';
+import { createTransport } from './transport.js';
+import { SAFARI_APP } from './brand.js';
 
-const BIN = fileURLToPath(new URL('../bin/safari-mcp.js', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin/safari-app.js', import.meta.url));
 const REPO = 'github:' + String((PKG.repository && PKG.repository.url) || '').replace(/^.*github\.com[/:]/, '').replace(/\.git$/, '');
 const norm = (s) => String(s).replace(/[-_]/g, '').toLowerCase();
 
 function help() {
-  return `safari-mcp ${PKG.version}: drive Safari from Claude or the command line
+  const app = SAFARI_APP.id;
+  const w = app.length + 28;
+  const row = (cmd, what) => `  ${(app + ' ' + cmd).padEnd(w)}  ${what}`;
+  const more = (text) => ' '.repeat(w + 4) + text;
+  const usage = [
+    row('chat', 'Open a chat with Claude in Safari, beside the window it drives'),
+    row('chat --profile <name>', 'The same, with its own Claude sign-in'),
+    row('serve', 'Start the MCP server on stdio (what Claude Code runs)'),
+    row('install [--scope user]', 'Register the server with Claude Code'),
+    row('doctor', 'Check Safari settings and macOS permissions'),
+    row('run "<task>" [--api]', 'Give Claude a task. Uses your Claude Code login;'),
+    more('--api uses ANTHROPIC_API_KEY instead'),
+    row('tools [name]', 'List the tools, or show one tool\'s parameters'),
+    row('<tool> [--param value]', 'Call one tool, e.g.'),
+    more(`${app} navigate --url example.com`),
+    more(`${app} find --tabId 1 --query "search box"`),
+    more(`${app} computer --tabId 1 --action left_click --ref ref_4`),
+    more(`${app} computer --tabId 1 --action screenshot --out shot.jpg`),
+    row('close', 'Close this session\'s Safari window')
+  ].join('\n');
+  return `${SAFARI_APP.name} (${app}) ${PKG.version}: drive Safari from Claude or the command line
 
 Usage
-  safari-mcp chat                      Open a chat with Claude in Safari, beside the window it drives
-  safari-mcp chat --profile <name>     The same, with its own Claude sign-in
-  safari-mcp serve                     Start the MCP server on stdio (what Claude Code runs)
-  safari-mcp install [--scope user]    Register the server with Claude Code
-  safari-mcp doctor                    Check Safari settings and macOS permissions
-  safari-mcp run "<task>" [--api]      Give Claude a task. Uses your Claude Code login;
-                                       --api uses ANTHROPIC_API_KEY instead
-  safari-mcp tools [name]              List the tools, or show one tool's parameters
-  safari-mcp <tool> [--param value]    Call one tool, e.g.
-                                         safari-mcp navigate --url example.com
-                                         safari-mcp find --tabId 1 --query "search box"
-                                         safari-mcp computer --tabId 1 --action left_click --ref ref_4
-                                         safari-mcp computer --tabId 1 --action screenshot --out shot.jpg
-  safari-mcp close                     Close this session's Safari window
+${usage}
 
 Options for tool calls
   --session <name>   Keep tabs in a separate named session (default: "default")
@@ -40,14 +48,14 @@ Options for tool calls
   --raw              Print the raw MCP result as JSON
 
 Environment
-  SAFARI_MCP_ALLOWED_DOMAINS  Comma-separated sites the tools may touch (default: any)
-  SAFARI_MCP_BLOCKED_DOMAINS  Comma-separated sites the tools must not touch
-  SAFARI_MCP_UPLOAD_DIRS      Extra folders file_upload may read, colon-separated
-  SAFARI_MCP_OUTPUT_DIR       Where screenshots and GIFs are saved (default: ~/Downloads)
-  SAFARI_MCP_DIALOGS=accept   Answer confirm() with OK instead of Cancel
-  SAFARI_MCP_FOREGROUND=auto  Allow bringing Safari forward briefly for screenshots
-  SAFARI_MCP_WINDOW_SIZE      Size of the session window (default: 1280x900)
-  SAFARI_MCP_ALLOW_FILE_URLS=1  Allow navigating to file: URLs`;
+  SAFARI_APP_ALLOWED_DOMAINS  Comma-separated sites the tools may touch (default: any)
+  SAFARI_APP_BLOCKED_DOMAINS  Comma-separated sites the tools must not touch
+  SAFARI_APP_UPLOAD_DIRS      Extra folders file_upload may read, colon-separated
+  SAFARI_APP_OUTPUT_DIR       Where screenshots and GIFs are saved (default: ~/Downloads)
+  SAFARI_APP_DIALOGS=accept   Answer confirm() with OK instead of Cancel
+  SAFARI_APP_FOREGROUND=auto  Allow bringing Safari forward briefly for screenshots
+  SAFARI_APP_WINDOW_SIZE      Size of the session window (default: 1280x900)
+  SAFARI_APP_ALLOW_FILE_URLS=1  Allow navigating to file: URLs`;
 }
 
 function coerce(value, schema, key) {
@@ -92,8 +100,11 @@ export function parseArgs(argv, tool) {
     }
     if (value === undefined) {
       const next = argv[i + 1];
-      const wantsValue = global ? global === 'value' : !([].concat(props[prop].type).length === 1 && props[prop].type === 'boolean');
+      const onlyBool = !global && [].concat(props[prop].type).length === 1 && props[prop].type === 'boolean';
+      const wantsValue = global ? global === 'value' : !onlyBool;
       if (wantsValue && next !== undefined && (!next.startsWith('--') || /^--?\d/.test(next))) { value = next; i++; }
+      // A true/false flag may stand alone (--createIfEmpty) or take an explicit value (--createIfEmpty false).
+      else if (onlyBool && next !== undefined && /^(true|false)$/i.test(next)) { value = next; i++; }
       else value = true;
     }
     if (global) {
@@ -120,11 +131,11 @@ async function doctor() {
     console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`);
     if (!ok) { failed++; if (fix) console.log(`      ${fix}`); }
   };
-  line(process.platform === 'darwin', `macOS (${process.platform})`, 'safari-mcp only works on macOS.');
+  line(process.platform === 'darwin', `macOS (${process.platform})`, `${SAFARI_APP.id} only works on macOS.`);
   line(Number(process.versions.node.split('.')[0]) >= 18, `Node ${process.versions.node}`, 'Node 18 or newer is required.');
   if (process.platform !== 'darwin') return 1;
   let version = '';
-  try { version = await safari.safariVersion(); } catch (e) { line(false, 'Talk to Safari', e.message); return 1; }
+  try { version = await createTransport().version(); } catch (e) { line(false, 'Talk to Safari', e.message); return 1; }
   line(true, `Talk to Safari ${version}`);
   const s = new Session({ name: 'doctor' });
   try {
@@ -139,7 +150,7 @@ async function doctor() {
       line(cap.raw.width > 0, `Capture the window (${cap.info.w}x${cap.info.h} viewport)`);
       if (cap.stale) {
         console.log('note  Other windows cover the Safari window completely right now, so Safari is not painting it and');
-        console.log('      screenshots would be blank. Leave any part of it visible, or set SAFARI_MCP_FOREGROUND=auto.');
+        console.log('      screenshots would be blank. Leave any part of it visible, or set SAFARI_APP_FOREGROUND=auto.');
       }
     } catch (e) { line(false, 'Capture the window (needed for screenshots only)', e.message); }
     try { await s.closeTab(tabId); } catch {}
@@ -168,14 +179,14 @@ function install(argv) {
     console.error(JSON.stringify({ mcpServers: { safari: { command: cmd[0], args: cmd.slice(1) } } }, null, 2));
     return 1;
   }
-  if (r.status === 0) console.log('Done. Start a new Claude Code session and ask it to use Safari. Run `safari-mcp doctor` if anything fails.');
+  if (r.status === 0) console.log(`Done. Start a new Claude Code session and ask it to use Safari. Run \`${SAFARI_APP.id} doctor\` if anything fails.`);
   return r.status || 0;
 }
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   if (process.platform !== 'darwin' && !['help', '--help', '-h', 'tools', 'version', '--version', '-v'].includes(cmd || 'help')) {
-    console.error('safari-mcp only works on macOS, because it drives Safari through AppleScript.');
+    console.error(`${SAFARI_APP.id} only works on macOS, because it drives Safari through AppleScript.`);
     return 1;
   }
   if (!cmd) {
@@ -223,7 +234,7 @@ export async function main(argv) {
       else words.push(rest[i]);
     }
     const task = words.join(' ').trim();
-    if (!task) { console.error('Give the task in quotes: safari-mcp run "find the cheapest flight to Lisbon on Friday"'); return 1; }
+    if (!task) { console.error(`Give the task in quotes: ${SAFARI_APP.id} run "find the cheapest flight to Lisbon on Friday"`); return 1; }
     return flags.api ? runWithAPI(task, flags) : runWithClaudeCode(task, flags);
   }
   if (cmd === 'close') {
@@ -238,7 +249,7 @@ export async function main(argv) {
   }
   const tool = TOOLS.find((t) => t.name === cmd || norm(t.name) === norm(cmd));
   if (!tool) {
-    console.error(`Unknown command "${cmd}". Run \`safari-mcp help\` or \`safari-mcp tools\`.`);
+    console.error(`Unknown command "${cmd}". Run \`${SAFARI_APP.id} help\` or \`${SAFARI_APP.id} tools\`.`);
     return 1;
   }
   let parsed;

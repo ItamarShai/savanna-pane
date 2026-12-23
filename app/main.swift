@@ -1,17 +1,20 @@
-// Safari Sidekick: a small Mac app that hosts the safari-mcp chat page in its own window.
+// SAFARI_APP: a small Mac app that hosts the engine's chat page in its own window.
 // It starts the bundled engine (Node) and shows the page it serves. Setup happens in the page.
 import AppKit
 import SafariServices
 import Security
 import WebKit
 
-let bundleID = Bundle.main.bundleIdentifier ?? "com.philipglenn.safarisidekick"
+// The name and repository come from Info.plist, which the build fills in from brand.json.
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "SAFARI_APP"
+let appRepository = Bundle.main.object(forInfoDictionaryKey: "SafariAppRepository") as? String ?? ""
+let bundleID = Bundle.main.bundleIdentifier ?? "SAFARI_APP"
 let environment = ProcessInfo.processInfo.environment
 // Used by the build's own checks: the window stays behind other apps and never takes focus.
-let testMode = environment["SIDEKICK_TEST"] == "1"
+let testMode = environment["SAFARI_APP_TEST"] == "1"
 // Started by the Safari panel: run the chat server without showing this window.
 let startHidden = CommandLine.arguments.contains("--background")
-let appGroup = Bundle.main.object(forInfoDictionaryKey: "SidekickAppGroup") as? String ?? ""
+let appGroup = Bundle.main.object(forInfoDictionaryKey: "SafariAppGroup") as? String ?? ""
 
 // Where the Safari extension finds this app's chat server (shared with it through the app group).
 enum ServerFile {
@@ -67,15 +70,15 @@ final class Engine {
         stopping = false
         guard let res = Bundle.main.resourceURL else { return }
         let node = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/node")
-        let script = res.appendingPathComponent("engine/bin/safari-mcp.js")
+        let script = res.appendingPathComponent("engine/bin/safari-app.js")
         let p = Process()
         p.executableURL = node
         p.arguments = [script.path, "chat", "--no-open", "--app"]
         p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         var env = environment
         // Show the Safari window when it opens, then hand focus back to this app.
-        if !testMode { env["SAFARI_MCP_SHOW_FOR"] = bundleID }
-        env["SAFARI_MCP_HOST_APP"] = "Safari Sidekick"
+        if !testMode { env["SAFARI_APP_SHOW_FOR"] = bundleID }
+        env["SAFARI_APP_HOST_APP"] = appName
         if let key = Keychain.get(keyAccount), !key.isEmpty { env["ANTHROPIC_API_KEY"] = key }
         p.environment = env
         let out = Pipe(), input = Pipe()
@@ -148,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let width = min(440, (screen.width * 0.34).rounded())
         let frame = NSRect(x: screen.minX, y: screen.minY, width: width, height: screen.height)
         window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "Safari Sidekick"
+        window.title = "\(appName)"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.minSize = NSSize(width: 320, height: 420)
@@ -183,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             self?.chatURL = url
             self?.web.load(URLRequest(url: url))
             if !testMode { ServerFile.write(url) }
-            if testMode, let path = environment["SIDEKICK_URL_FILE"] { try? url.absoluteString.write(toFile: path, atomically: true, encoding: .utf8) }
+            if testMode, let path = environment["SAFARI_APP_URL_FILE"] { try? url.absoluteString.write(toFile: path, atomically: true, encoding: .utf8) }
         }
         engine.onFailure = { [weak self] text in self?.fail(text) }
         engine.start()
@@ -220,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func fail(_ text: String) {
         if testMode { FileHandle.standardError.write(Data((text + "\n").utf8)); return }
         let a = NSAlert()
-        a.messageText = "Safari Sidekick ran into a problem"
+        a.messageText = "\(appName) ran into a problem"
         a.informativeText = text
         a.runModal()
     }
@@ -237,9 +240,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     // Only the local chat page loads here. Every other link opens in the default browser.
-    // Test runs only (SIDEKICK_TEST=1): run a script in the page after it loads, to drive the UI.
+    // Test runs only (SAFARI_APP_TEST=1): run a script in the page after it loads, to drive the UI.
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
-        guard testMode, let js = environment["SIDEKICK_TEST_JS"], !js.isEmpty else { return }
+        guard testMode, let js = environment["SAFARI_APP_TEST_JS"], !js.isEmpty else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { w.evaluateJavaScript(js, completionHandler: nil) }
     }
 
@@ -259,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if CGPreflightScreenCaptureAccess() {
             let a = NSAlert()
             a.messageText = "Screenshots are already allowed"
-            a.informativeText = "Safari Sidekick has Screen Recording permission."
+            a.informativeText = "\(appName) has Screen Recording permission."
             a.runModal()
             return
         }
@@ -270,10 +273,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     @objc func reportProblem(_ sender: Any?) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let os = ProcessInfo.processInfo.operatingSystemVersionString
-        var c = URLComponents(string: "https://github.com/philipvox/safari-mcp/issues/new")!
+        guard !appRepository.isEmpty, var c = URLComponents(string: appRepository + "/issues/new") else { return }
         c.queryItems = [
             URLQueryItem(name: "template", value: "bug_report.md"),
-            URLQueryItem(name: "body", value: "**What happened**\n\n\n**What you expected**\n\n\n**Steps**\n1. \n\n---\nSafari Sidekick \(version), macOS \(os)\n")
+            URLQueryItem(name: "body", value: "**What happened**\n\n\n**What you expected**\n\n\n**Steps**\n1. \n\n---\n\(appName) \(version), macOS \(os)\n")
         ]
         if let url = c.url { NSWorkspace.shared.open(url) }
     }
@@ -296,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func buildMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem(), app = NSMenu()
-        app.addItem(withTitle: "About Safari Sidekick", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
         let ext = NSMenuItem(title: "Add Toolbar Button to Safari…", action: #selector(showExtension(_:)), keyEquivalent: "")
         ext.target = self
@@ -311,8 +314,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         remove.target = self
         app.addItem(remove)
         app.addItem(.separator())
-        app.addItem(withTitle: "Hide Safari Sidekick", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit Safari Sidekick", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
         main.addItem(appItem)
 

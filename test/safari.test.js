@@ -9,12 +9,13 @@ import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SAFARI_APP } from '../src/brand.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const BIN = join(here, '..', 'bin', 'safari-mcp.js');
-const out = mkdtempSync(join(tmpdir(), 'safari-mcp-test-'));
-process.env.SAFARI_MCP_OUTPUT_DIR = out;
-process.env.SAFARI_MCP_UPLOAD_DIRS = out;
+const BIN = join(here, '..', 'bin', 'safari-app.js');
+const out = mkdtempSync(join(tmpdir(), `${SAFARI_APP.id}-test-`));
+process.env.SAFARI_APP_OUTPUT_DIR = out;
+process.env.SAFARI_APP_UPLOAD_DIRS = out;
 
 const { Session } = await import('../src/session.js');
 const { callTool } = await import('../src/tools.js');
@@ -211,7 +212,7 @@ test('click by coordinate reaches shadow DOM', { skip }, async () => {
 
 test('the "working here" bar shows, stays out of the way, and Stop stops the next step', { skip }, async () => {
   await good('navigate', { url: base + '/', tabId: tab });
-  const shown = await js("var h = document.querySelector('[data-safari-sidekick]'); h ? getComputedStyle(h).display : 'missing'");
+  const shown = await js("var h = document.querySelector('[data-safari-app]'); h ? getComputedStyle(h).display : 'missing'");
   assert.match(shown, /block/, 'the bar is on the page after an action');
   // Page reading and find do not see it.
   const page = await good('read_page', { tabId: tab });
@@ -226,9 +227,9 @@ test('the "working here" bar shows, stays out of the way, and Stop stops the nex
   // Screenshots: the bar is hidden while the picture is taken.
   await s.op(tab, 'quiet', { ms: 3000 });
   const t = await s.tab(tab);
-  assert.match(await s.raw(t, "getComputedStyle(document.querySelector('[data-safari-sidekick]')).display"), /none/);
+  assert.match(await s.raw(t, "getComputedStyle(document.querySelector('[data-safari-app]')).display"), /none/);
   // Stop: the next step is refused with a message for the model, and the one after works.
-  await s.raw(t, 'window.__smcp.stopRequested = true; "ok"');
+  await s.raw(t, 'window.__safariApp.stopRequested = true; "ok"');
   const stopped = await call('javascript_tool', { action: 'javascript_exec', text: '1 + 1', tabId: tab });
   assert.ok(stopped.isError, 'the step after Stop fails');
   assert.match(stopped.text, /pressed Stop/);
@@ -295,7 +296,7 @@ test('screenshot shows the viewport, aligned to page coordinates', { skip }, asy
   const shot = await s.render(cap);
   if (cap.stale) {
     assert.match(r.text, /Warning: Safari is not painting this window/);
-    return t.skip('The Safari test window is completely covered, so pixels cannot be checked. Leave part of it visible, or run with SAFARI_MCP_FOREGROUND=auto.');
+    return t.skip('The Safari test window is completely covered, so pixels cannot be checked. Leave part of it visible, or run with SAFARI_APP_FOREGROUND=auto.');
   }
   assert.equal(shot.width, cap.info.w);
   assert.equal(shot.height, cap.info.h);
@@ -448,19 +449,19 @@ test('resize_window changes the viewport', { skip }, async () => {
 });
 
 test('site rules block navigation and page access', { skip }, async () => {
-  const guarded = new Session({ env: { SAFARI_MCP_BLOCKED_DOMAINS: 'blocked.test', SAFARI_MCP_ALLOWED_DOMAINS: '127.0.0.1' } });
+  const guarded = new Session({ env: { SAFARI_APP_BLOCKED_DOMAINS: 'blocked.test', SAFARI_APP_ALLOWED_DOMAINS: '127.0.0.1' } });
   guarded.state = s.state;
   const r1 = await callTool(guarded, 'navigate', { url: 'https://blocked.test/', tabId: tab });
-  assert.match(r1.content[0].text, /blocked by SAFARI_MCP_BLOCKED_DOMAINS/);
+  assert.match(r1.content[0].text, /blocked by SAFARI_APP_BLOCKED_DOMAINS/);
   const r2 = await callTool(guarded, 'navigate', { url: 'https://example.com/', tabId: tab });
-  assert.match(r2.content[0].text, /not in SAFARI_MCP_ALLOWED_DOMAINS/);
+  assert.match(r2.content[0].text, /not in SAFARI_APP_ALLOWED_DOMAINS/);
   const ok = await callTool(guarded, 'get_page_text', { tabId: tab });
   assert.ok(!ok.isError);
-  const strict = new Session({ env: { SAFARI_MCP_ALLOWED_DOMAINS: 'example.com' } });
+  const strict = new Session({ env: { SAFARI_APP_ALLOWED_DOMAINS: 'example.com' } });
   strict.state = s.state;
   const r3 = await callTool(strict, 'get_page_text', { tabId: tab });
   assert.ok(r3.isError);
-  assert.match(r3.content[0].text, /not in SAFARI_MCP_ALLOWED_DOMAINS/);
+  assert.match(r3.content[0].text, /not in SAFARI_APP_ALLOWED_DOMAINS/);
 });
 
 test('the MCP server works over stdio', { skip }, async () => {
@@ -485,7 +486,7 @@ test('the MCP server works over stdio', { skip }, async () => {
   });
   try {
     const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
-    assert.equal(init.result.serverInfo.name, 'safari-mcp');
+    assert.equal(init.result.serverInfo.name, SAFARI_APP.id);
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     assert.equal((await rpc('tools/list')).result.tools.length, 20);
     const nav = await rpc('tools/call', { name: 'navigate', arguments: { url: base + '/page2' } });

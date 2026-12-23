@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (this fork)
+
+This project is a fork of [safari-mcp](https://github.com/philipvox/safari-mcp) by Philip Glenn. Entries below this section are the original project's history.
+
+- New name, defined only in `brand.json`. Code refers to the app as `SAFARI_APP`; plists, the extension, the README and the notices are filled from `brand.json` by the build and by `npm run brand`. `npm test` fails if the name appears anywhere else in code.
+- Environment variables are now `SAFARI_APP_*` (were `SAFARI_MCP_*`). The command file is `bin/safari-app.js`.
+- The engine reaches Safari through a transport interface (`src/transport.js`), the groundwork for driving Safari through the extension. Choose one with `SAFARI_APP_TRANSPORT` (only `applescript` for now).
+- The command line accepts `--createIfEmpty true` and `--createIfEmpty false` as well as the bare flag.
+- The app checks for updates only when `brand.json` names this fork's own repository.
+- The build clears extended attributes before signing, so it works from synced folders such as the Desktop.
+
 ## 0.7.4 (beta)
 
 - The panel's close button works. Closing, and reading the page you are on, now go straight between the panel and the page, instead of through the part of the extension that Safari was not passing messages to.

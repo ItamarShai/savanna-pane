@@ -1,22 +1,26 @@
 {
-  "name": "safari-mcp",
+  "name": "claudpanion",
   "version": "0.7.4",
   "description": "Let Claude (or any MCP client) drive your real Safari: navigate, read, click, type, screenshot. An MCP server and CLI for macOS with no dependencies.",
   "type": "module",
   "bin": {
-    "safari-mcp": "bin/safari-mcp.js"
+    "claudpanion": "bin/safari-app.js"
   },
   "files": [
     "bin",
     "src",
     "README.md",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "scripts",
+    "brand.json"
   ],
   "scripts": {
-    "test": "node --test test/unit.test.js",
+    "test": "node scripts/brand.js --check && node --test test/unit.test.js",
     "test:safari": "node --test test/safari.test.js",
-    "test:all": "node --test test/"
+    "test:all": "node --test test/",
+    "brand": "node scripts/brand.js",
+    "brand:check": "node scripts/brand.js --check"
   },
   "engines": {
     "node": ">=18"
@@ -32,10 +36,6 @@
     "model-context-protocol",
     "macos"
   ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/philipvox/safari-mcp.git"
-  },
   "license": "MIT",
-  "author": "Philip Glenn"
+  "author": "Based on safari-mcp by Philip Glenn"
 }

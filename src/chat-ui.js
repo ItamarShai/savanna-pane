@@ -1,11 +1,11 @@
 // The chat page's script. The same file runs in the app window, in the browser, and in the
-// Safari sidebar, where window.SidekickTransport carries requests through the extension.
+// Safari sidebar, where window.SafariAppTransport carries requests through the extension.
 (function () {
   var token = new URLSearchParams(location.search).get('t') || '';
   // In the Safari sidebar, the extension provides this. Elsewhere the page talks to its server directly.
-  var T = window.SidekickTransport || null;
+  var T = window.SafariAppTransport || null;
   var sidebar = !!(T && T.sidebar);
-  if (sidebar) { document.body.classList.add('sidebar'); document.getElementById('title').textContent = 'Safari Sidekick'; }
+  if (sidebar) { document.body.classList.add('sidebar'); document.getElementById('title').textContent = '{{SAFARI_APP}}'; }
   var $ = function (id) { return document.getElementById(id); };
   var log = $('log'), input = $('input');
   var current = null, steps = null, text = '', busy = false, stepEls = {};
@@ -154,7 +154,7 @@
     } else if (mode === 'safari' && gateCode === 'TIMEOUT') {
       // The first check waits while macOS asks for permission, so a slow answer looks like a timeout.
       o.title = 'Waiting for Safari';
-      o.text = 'macOS may be asking whether Safari Sidekick can control Safari. Look for that message, which can be behind other windows, and choose Allow. If there is no message, open Safari, then check again.';
+      o.text = 'macOS may be asking whether {{SAFARI_APP}} can control Safari. Look for that message, which can be behind other windows, and choose Allow. If there is no message, open Safari, then check again.';
       o.button = 'Check again';
     } else {
       o.title = 'Safari did not answer';
@@ -162,7 +162,7 @@
       o.button = 'Check again';
     }
     // The sidebar is small and short-lived, so setup happens in the app's own window.
-    if (sidebar) { o.text = 'Finish setting up in the Safari Sidekick window, then come back to this page.'; o.steps = []; o.button = 'Open Safari Sidekick'; o.disabled = false; o.small = ''; o.alt = ''; }
+    if (sidebar) { o.text = 'Finish setting up in the {{SAFARI_APP}} window, then come back to this page.'; o.steps = []; o.button = 'Open {{SAFARI_APP}}'; o.disabled = false; o.small = ''; o.alt = ''; }
     $('gate-title').textContent = o.title;
     $('gate-text').textContent = o.text;
     var ol = $('gate-steps');
@@ -193,17 +193,17 @@
     $('connecting').hidden = true;
     $('gate').hidden = false; log.hidden = true; $('form').hidden = true; $('new').hidden = true;
     gateKey = 'unreachable'; gateMode = 'unreachable';
-    $('gate-title').textContent = 'Can\'t reach Safari Sidekick';
+    $('gate-title').textContent = 'Can\'t reach {{SAFARI_APP}}';
     $('gate-text').textContent = (e && e.message) || 'The app did not answer.';
     $('gate-steps').hidden = true; $('gate-small').hidden = true; $('gate-alt-row').hidden = true;
-    $('signin').textContent = 'Open Safari Sidekick'; $('signin').hidden = false; $('signin').disabled = false;
+    $('signin').textContent = 'Open {{SAFARI_APP}}'; $('signin').hidden = false; $('signin').disabled = false;
     if (!polling) poll(4000);
   }
   function checkStatus() {
     if (inFlight) return Promise.resolve(false);
     inFlight = true;
     return api('/api/status').then(function (s) {
-      if (s.app) { document.querySelector('header h1').textContent = 'Safari Sidekick'; document.title = 'Safari Sidekick'; }
+      if (s.app) { document.querySelector('header h1').textContent = '{{SAFARI_APP}}'; document.title = '{{SAFARI_APP}}'; }
       if (!s.installed) { gate('install', s); if (s.installing && !polling) poll(2000); return false; }
       if (!s.signedIn) { if (gateMode === 'install') pressed = false; gate('signin', s); return false; }
       if (s.app && !s.safariOk) {

@@ -7,9 +7,9 @@
   // Talk to the extension's native half directly; fall back to going through the background script.
   const relay = async (msg) => {
     const ms = msg.launch === false ? 8000 : 30000;
-    const late = 'Safari Sidekick did not answer. Open it from your Applications folder, then close and reopen this panel.';
+    const late = '{{SAFARI_APP}} did not answer. Open it from your Applications folder, then close and reopen this panel.';
     try {
-      if (browser.runtime.sendNativeMessage) return await within(browser.runtime.sendNativeMessage('com.philipglenn.safarisidekick', msg), ms, late);
+      if (browser.runtime.sendNativeMessage) return await within(browser.runtime.sendNativeMessage('{{SAFARI_APP_BUNDLE_ID}}', msg), ms, late);
     } catch (e) {
       if (String(e && e.message) === late) throw e;
     }
@@ -17,7 +17,7 @@
   };
   async function api(path, body, { launch = true } = {}) {
     const r = await relay({ action: 'api', method: body === undefined ? 'GET' : 'POST', path, body, launch });
-    if (!r) throw new Error('Safari Sidekick did not answer.');
+    if (!r) throw new Error('{{SAFARI_APP}} did not answer.');
     if (r.error) throw new Error(r.error);
     const j = r.body ? JSON.parse(r.body) : {};
     if (r.status >= 400) throw new Error(j.error || 'Request failed');
@@ -29,18 +29,18 @@
   const askPage = () => new Promise((ok, no) => {
     const id = ++asked;
     waiting[id] = ok;
-    window.parent.postMessage({ sidekick: 'context', id }, '*');
+    window.parent.postMessage({ safariApp: 'context', id }, '*');
     setTimeout(() => { if (waiting[id]) { delete waiting[id]; no(new Error('This page cannot be read.')); } }, 3000);
   });
   // The panel's frame tells us when it is hidden, so a hidden panel stops checking for news.
   window.addEventListener('message', (e) => {
-    if (e.source !== window.parent || !e.data || typeof e.data.sidekick !== 'string') return;
-    if (e.data.sidekick === 'context-reply') { const done = waiting[e.data.id]; delete waiting[e.data.id]; if (done) done(e.data.ctx); return; }
-    if (e.data.sidekick !== 'shown' && e.data.sidekick !== 'hidden') return;
-    paused = e.data.sidekick === 'hidden';
+    if (e.source !== window.parent || !e.data || typeof e.data.safariApp !== 'string') return;
+    if (e.data.safariApp === 'context-reply') { const done = waiting[e.data.id]; delete waiting[e.data.id]; if (done) done(e.data.ctx); return; }
+    if (e.data.safariApp !== 'shown' && e.data.safariApp !== 'hidden') return;
+    paused = e.data.safariApp === 'hidden';
     if (!paused && kick) kick();
   });
-  window.SidekickTransport = {
+  window.SafariAppTransport = {
     sidebar: true,
     api,
     subscribe(handle) {
@@ -71,7 +71,7 @@
       });
     },
     close() {
-      window.parent.postMessage({ sidekick: 'close' }, '*');
+      window.parent.postMessage({ safariApp: 'close' }, '*');
       try { browser.runtime.sendMessage({ type: 'closePanel', tabId }).catch(() => {}); } catch (e) {}
     },
     openApp() { relay({ action: 'open' }).catch(() => {}); }

@@ -2,9 +2,9 @@
 // to Safari, so it must be self-contained and must not use eval (strict CSP pages block it).
 /* eslint-disable */
 export function pageRuntime(tabId, cfg) {
-  if (window.__smcp && window.__smcp.v === 1) {
-    window.__smcp.tabId = tabId;
-    window.__smcp.cfg = cfg || {};
+  if (window.__safariApp && window.__safariApp.v === 1) {
+    window.__safariApp.tabId = tabId;
+    window.__safariApp.cfg = cfg || {};
     return;
   }
   var S = {
@@ -13,16 +13,16 @@ export function pageRuntime(tabId, cfg) {
     console: [], net: [], notes: [], hover: null
   };
   try {
-    Object.defineProperty(window, '__smcp', { value: S, configurable: true, enumerable: false, writable: true });
-  } catch (e) { window.__smcp = S; }
+    Object.defineProperty(window, '__safariApp', { value: S, configurable: true, enumerable: false, writable: true });
+  } catch (e) { window.__safariApp = S; }
 
   // ---------- job protocol ----------
   S.errStr = function (e) {
-    if (e && e.smcp) return e.message;
+    if (e && e.safariApp) return e.message;
     if (e instanceof Error) return (e.name || 'Error') + ': ' + e.message;
     try { return String(e); } catch (x) { return 'Unknown error'; }
   };
-  function fail(msg) { var e = new Error(msg); e.smcp = true; return e; }
+  function fail(msg) { var e = new Error(msg); e.safariApp = true; return e; }
   S.call = function (id, fn) {
     try {
       // The user pressed Stop on the bar: refuse this step, so the model stops and reports.
@@ -70,7 +70,7 @@ export function pageRuntime(tabId, cfg) {
   function css(el, props) { for (var k in props) el.style.setProperty(k, props[k], 'important'); return el; }
   function buildBadge() {
     var host = document.createElement('div');
-    host.setAttribute('data-safari-sidekick', '');
+    host.setAttribute('data-safari-app', '');
     host.setAttribute('aria-hidden', 'false');
     css(host, { all: 'initial', position: 'fixed', inset: '0', 'z-index': '2147483647', 'pointer-events': 'none', display: 'block' });
     var root = host.attachShadow({ mode: 'closed' });
@@ -248,11 +248,11 @@ export function pageRuntime(tabId, cfg) {
   if (typeof XMLHttpRequest !== 'undefined') {
     var xo = XMLHttpRequest.prototype.open, xs = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
-      try { this.__smcpRec = { url: absURL(url), method: String(method).toUpperCase(), type: 'xhr' }; } catch (e) {}
+      try { this.__safariAppRec = { url: absURL(url), method: String(method).toUpperCase(), type: 'xhr' }; } catch (e) {}
       return xo.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function () {
-      var rec = this.__smcpRec, x = this;
+      var rec = this.__safariAppRec, x = this;
       if (rec) {
         rec.ts = Date.now(); rec.t0 = performance.now();
         pushNet(rec);
@@ -273,7 +273,7 @@ export function pageRuntime(tabId, cfg) {
   // Blocking dialogs would freeze Safari's scripting channel, so they are answered automatically.
   function dialogStub(kind, answer) {
     return function (msg) {
-      var text = '[safari-mcp] ' + kind + '(' + JSON.stringify(msg === undefined ? '' : String(msg)) + ') was answered automatically with ' + JSON.stringify(answer);
+      var text = '[' + (S.cfg.app || 'SAFARI_APP') + '] ' + kind + '(' + JSON.stringify(msg === undefined ? '' : String(msg)) + ') was answered automatically with ' + JSON.stringify(answer);
       pushLog('warn', text);
       S.notes.push(text);
       return answer;

@@ -1,8 +1,8 @@
-// Runs in the page when the toolbar button is clicked: shows or hides the Safari Sidekick panel,
+// Runs in the page when the toolbar button is clicked: shows or hides the SAFARI_APP panel,
 // and reads the page for it. The page's own scripts cannot see the panel or this code.
 (() => {
-  if (window.__sidekickPanel) { window.__sidekickPanel.toggle(); return; }
-  const tabId = window.__sidekickTab;
+  if (window.__safariAppPanel) { window.__safariAppPanel.toggle(); return; }
+  const tabId = window.__safariAppTab;
   const host = document.createElement('div');
   host.style.cssText = 'all: initial; position: fixed; top: 10px; right: 10px; bottom: 10px; width: 400px; ' +
     'max-width: calc(100vw - 20px); z-index: 2147483647; border-radius: 14px; overflow: hidden; ' +
@@ -10,7 +10,7 @@
   const root = host.attachShadow({ mode: 'closed' });
   const frame = document.createElement('iframe');
   frame.src = browser.runtime.getURL('sidebar.html') + '#tab=' + tabId;
-  frame.title = 'Safari Sidekick';
+  frame.title = '{{SAFARI_APP}}';
   frame.style.cssText = 'border: 0; width: 100%; height: 100%; display: block;';
   root.appendChild(frame);
   document.documentElement.appendChild(host);
@@ -29,18 +29,18 @@
   });
   const show = (on) => {
     host.style.display = on ? '' : 'none';
-    try { frame.contentWindow.postMessage({ sidekick: on ? 'shown' : 'hidden' }, '*'); } catch (e) {}
+    try { frame.contentWindow.postMessage({ safariApp: on ? 'shown' : 'hidden' }, '*'); } catch (e) {}
   };
-  window.__sidekickPanel = { toggle() { show(host.style.display === 'none'); } };
+  window.__safariAppPanel = { toggle() { show(host.style.display === 'none'); } };
 
   // The direct line from the panel's frame: close it, or read the page for it. Only messages that
   // really come from our own frame count; the page cannot pose as it.
   const panelOrigin = new URL(browser.runtime.getURL('')).origin;
   window.addEventListener('message', (e) => {
-    if (e.source !== frame.contentWindow || !e.data || typeof e.data.sidekick !== 'string') return;
-    if (e.data.sidekick === 'close') show(false);
-    if (e.data.sidekick === 'context') {
-      frame.contentWindow.postMessage({ sidekick: 'context-reply', id: e.data.id, ctx: collect() }, panelOrigin);
+    if (e.source !== frame.contentWindow || !e.data || typeof e.data.safariApp !== 'string') return;
+    if (e.data.safariApp === 'close') show(false);
+    if (e.data.safariApp === 'context') {
+      frame.contentWindow.postMessage({ safariApp: 'context-reply', id: e.data.id, ctx: collect() }, panelOrigin);
     }
   });
 })();

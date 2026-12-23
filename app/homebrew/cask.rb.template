@@ -1,0 +1,22 @@
+# A Homebrew cask for the app, filled from brand.json before publishing:
+#   node scripts/brand.js --fill app/homebrew/cask.rb.template <tap>/Casks/<id>.rb
+# Set version and sha256 for the release zip first.
+cask "{{SAFARI_APP_ID}}" do
+  version "0.0.0"
+  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+
+  url "{{SAFARI_APP_REPOSITORY}}/releases/download/v#{version}/{{SAFARI_APP_ID}}-#{version}.zip"
+  name "{{SAFARI_APP}}"
+  desc "Ask Claude to do things in Safari"
+  homepage "{{SAFARI_APP_REPOSITORY}}"
+
+  depends_on arch: :arm64
+  depends_on macos: :ventura
+
+  app "{{SAFARI_APP}}.app"
+
+  zap trash: [
+    "~/Library/Application Support/{{SAFARI_APP_ID}}",
+    "~/Library/Caches/{{SAFARI_APP_ID}}",
+  ]
+end

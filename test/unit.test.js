@@ -12,6 +12,7 @@ import { explain } from '../src/osa.js';
 import { RUNTIME_SOURCE } from '../src/runtime.js';
 import { planReveal } from '../src/safari.js';
 import { mapClaudeEvent, describeTool, startChat, profileDir, withClaudePath, withPage, newerVersion, friendlyError } from '../src/chat.js';
+import { SAFARI_APP } from '../src/brand.js';
 
 const AsyncFunction = (async () => {}).constructor;
 const evalRepl = (code) => new AsyncFunction(replBody(code))();
@@ -158,8 +159,27 @@ test('cli argument parsing follows the tool schema', () => {
   assert.equal(parseArgs(['--ref', 'ref_1', '--value', 'hello', '--tabId', '1'], form).input.value, 'hello');
   const ctx = TOOLS.find((t) => t.name === 'tabs_context_mcp');
   assert.deepEqual(parseArgs(['--createIfEmpty'], ctx).input, { createIfEmpty: true });
+  assert.deepEqual(parseArgs(['--createIfEmpty', 'true'], ctx).input, { createIfEmpty: true });
+  assert.deepEqual(parseArgs(['--createIfEmpty', 'FALSE'], ctx).input, { createIfEmpty: false });
+  assert.deepEqual(parseArgs(['--createIfEmpty', '--session', 'x'], ctx).input, { createIfEmpty: true });
   assert.deepEqual(parseArgs(['--json', '{"createIfEmpty":true}'], ctx).input, { createIfEmpty: true });
   assert.throws(() => parseArgs(['--nope', '1'], ctx), /Unknown option/);
+});
+
+test('Session uses the transport it is given', async () => {
+  const { createTransport, AppleScriptTransport } = await import('../src/transport.js');
+  const { Session } = await import('../src/session.js');
+  assert.ok(createTransport({}) instanceof AppleScriptTransport);
+  assert.throws(() => createTransport({ SAFARI_APP_TRANSPORT: 'nope' }), /Unknown SAFARI_APP_TRANSPORT/);
+  const calls = [];
+  const fake = new Proxy({ name: 'fake' }, {
+    get: (o, k) => (k in o ? o[k] : async (...args) => { calls.push([k, ...args]); return k === 'listTabs' ? null : 'x'; })
+  });
+  const s = new Session({ transport: fake });
+  assert.equal(s.transport, fake);
+  s.state.windowId = 7;
+  await s.sync();
+  assert.deepEqual(calls[0], ['listTabs', 7]);
 });
 
 test('tool list matches the Claude in Chrome tool names', () => {
@@ -178,7 +198,7 @@ test('tool list matches the Claude in Chrome tool names', () => {
 test('mcp protocol basics', async () => {
   const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, null);
   assert.equal(init.result.protocolVersion, '2025-03-26');
-  assert.equal(init.result.serverInfo.name, 'safari-mcp');
+  assert.equal(init.result.serverInfo.name, SAFARI_APP.id);
   const unknownVersion = await handle({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, null);
   assert.equal(unknownVersion.result.protocolVersion, '2025-06-18');
   assert.equal(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' }, null), null);
@@ -300,7 +320,7 @@ test('chat server only answers this machine with the right token', { skip: proce
 });
 
 test('chat: profile names are limited to simple words', () => {
-  assert.match(profileDir('work-2'), /safari-mcp\/profiles\/work-2$/);
+  assert.ok(profileDir('work-2').endsWith(`/${SAFARI_APP.id}/profiles/work-2`));
   for (const bad of ['', '../x', "a'b", 'a b', '-x', 'a/b']) assert.throws(() => profileDir(bad));
 });
 
@@ -365,7 +385,7 @@ test('chat server: the sidebar can poll for events and load the script without t
     const h = { 'x-chat-token': chat.token };
     const ui = await fetch(`${base}/ui.js`);
     assert.equal(ui.status, 200);
-    assert.match(await ui.text(), /SidekickTransport/);
+    assert.match(await ui.text(), /SafariAppTransport/);
     let p = await (await fetch(`${base}/api/poll?since=0&epoch=0`, { headers: h })).json();
     assert.equal(p.replay, true);
     await fetch(`${base}/api/new`, { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: '{}' });
@@ -399,4 +419,20 @@ test('chat: Claude Code errors become plain instructions, shown once', () => {
   assert.deepEqual(mapClaudeEvent(synthetic, state), []);
   const done = mapClaudeEvent({ type: 'result', is_error: true, result: 'Invalid API key · Fix external API key' }, state);
   assert.match(done[0].error, /Remove API Key/);
+});
+
+test('the app name lives only in brand.json', async () => {
+  const { fillBrand } = await import('../src/brand.js');
+  const { findStrays, syncPackage } = await import('../scripts/brand.js');
+  const b = { name: 'Testapp', id: 'testapp', bundleId: 'com.example.testapp', repository: 'https://github.com/me/testapp', homepage: '' };
+  assert.equal(fillBrand('{{SAFARI_APP}} ({{SAFARI_APP_ID}}, {{SAFARI_APP_BUNDLE_ID}}) {{SAFARI_APP_REPOSITORY}}', b),
+    'Testapp (testapp, com.example.testapp) https://github.com/me/testapp');
+  const files = { 'src/a.js': 'const t = "Testapp";', 'src/b.js': 'SAFARI_APP.name', 'README.md': 'Testapp', 'src/c.js': '// ' + 'safari' + '-mcp' };
+  const strays = findStrays(Object.keys(files), (f) => files[f], b);
+  assert.deepEqual(strays, ['src/a.js:1: "Testapp"', 'src/a.js:1: "testapp"', 'src/c.js:1: "' + 'safari' + '-mcp"']);
+  const pkg = syncPackage({ name: 'old', bin: { old: 'x' }, files: ['src'] }, b);
+  assert.equal(pkg.name, 'testapp');
+  assert.deepEqual(pkg.bin, { testapp: 'bin/safari-app.js' });
+  assert.equal(pkg.repository.url, 'git+https://github.com/me/testapp.git');
+  assert.ok(pkg.files.includes('brand.json'));
 });

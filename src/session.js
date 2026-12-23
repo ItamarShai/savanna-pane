@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, unlinkSy
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { RUNTIME_SOURCE } from './runtime.js';
-import * as safari from './safari.js';
+import { createTransport } from './transport.js';
+import { SAFARI_APP } from './brand.js';
 import { run, scratchDir, SafariError } from './osa.js';
 import { decodePNG, encodePNG, resample } from './png.js';
 
@@ -19,10 +20,11 @@ function hostOf(url) {
 }
 
 export class Session {
-  constructor({ name = null, env = process.env } = {}) {
+  constructor({ name = null, env = process.env, transport = null } = {}) {
+    this.transport = transport || createTransport(env);
     this.persistent = !!name;
     this.dir = name
-      ? join(homedir(), 'Library', 'Caches', 'safari-mcp', name.replace(/[^\w.-]/g, '_'))
+      ? join(homedir(), 'Library', 'Caches', SAFARI_APP.id, name.replace(/[^\w.-]/g, '_'))
       : join(scratchDir(), 'session');
     mkdirSync(join(this.dir, 'shots'), { recursive: true });
     mkdirSync(join(this.dir, 'frames'), { recursive: true });
@@ -31,18 +33,18 @@ export class Session {
     if (this.persistent && existsSync(this.stateFile)) {
       try { Object.assign(this.state, JSON.parse(readFileSync(this.stateFile, 'utf8'))); } catch {}
     }
-    this.allow = list(env.SAFARI_MCP_ALLOWED_DOMAINS);
-    this.block = list(env.SAFARI_MCP_BLOCKED_DOMAINS);
-    this.cfg = { dialogs: env.SAFARI_MCP_DIALOGS === 'accept' ? 'accept' : 'dismiss', indicator: env.SAFARI_MCP_INDICATOR !== '0' };
-    this.size = (env.SAFARI_MCP_WINDOW_SIZE || '1280x900').split('x').map(Number);
-    const pos = String(env.SAFARI_MCP_WINDOW_POS || '').split(',').map(Number);
-    this.place = { x: pos.length === 2 && pos.every(Number.isFinite) ? pos[0] : -1, y: pos.length === 2 && pos.every(Number.isFinite) ? pos[1] : -1, keepFront: Number(env.SAFARI_MCP_KEEP_FRONT) || 0 };
+    this.allow = list(env.SAFARI_APP_ALLOWED_DOMAINS);
+    this.block = list(env.SAFARI_APP_BLOCKED_DOMAINS);
+    this.cfg = { app: SAFARI_APP.name, dialogs: env.SAFARI_APP_DIALOGS === 'accept' ? 'accept' : 'dismiss', indicator: env.SAFARI_APP_INDICATOR !== '0' };
+    this.size = (env.SAFARI_APP_WINDOW_SIZE || '1280x900').split('x').map(Number);
+    const pos = String(env.SAFARI_APP_WINDOW_POS || '').split(',').map(Number);
+    this.place = { x: pos.length === 2 && pos.every(Number.isFinite) ? pos[0] : -1, y: pos.length === 2 && pos.every(Number.isFinite) ? pos[1] : -1, keepFront: Number(env.SAFARI_APP_KEEP_FRONT) || 0 };
     // Never take focus unless the user asks for it.
-    this.foreground = env.SAFARI_MCP_FOREGROUND === 'auto' ? 'auto' : 'never';
+    this.foreground = env.SAFARI_APP_FOREGROUND === 'auto' ? 'auto' : 'never';
     // An app that hosts the chat asks for the new window to be shown, then takes focus back.
-    this.showFor = /^[A-Za-z0-9.-]+$/.test(env.SAFARI_MCP_SHOW_FOR || '') ? env.SAFARI_MCP_SHOW_FOR : '';
+    this.showFor = /^[A-Za-z0-9.-]+$/.test(env.SAFARI_APP_SHOW_FOR || '') ? env.SAFARI_APP_SHOW_FOR : '';
     // The app hosting this server, named in messages about macOS permissions.
-    this.hostApp = String(env.SAFARI_MCP_HOST_APP || '').slice(0, 60);
+    this.hostApp = String(env.SAFARI_APP_HOST_APP || '').slice(0, 60);
     this.job = 0;
   }
 
@@ -55,16 +57,16 @@ export class Session {
     const host = hostOf(url);
     if (!host) return;
     const hit = (d) => host === d || host.endsWith('.' + d);
-    if (this.block.some(hit)) throw new ToolError(`${host} is blocked by SAFARI_MCP_BLOCKED_DOMAINS.`);
+    if (this.block.some(hit)) throw new ToolError(`${host} is blocked by SAFARI_APP_BLOCKED_DOMAINS.`);
     if (this.allow.length && !this.allow.some(hit)) {
-      throw new ToolError(`${host} is not in SAFARI_MCP_ALLOWED_DOMAINS (${this.allow.join(', ')}).`);
+      throw new ToolError(`${host} is not in SAFARI_APP_ALLOWED_DOMAINS (${this.allow.join(', ')}).`);
     }
   }
   guardSource() {
     if (!this.allow.length && !this.block.length) return '';
     return `(function(a,b){var h=location.hostname.toLowerCase();if(!h)return "";function hit(d){return h===d||h.slice(-d.length-1)==="."+d}` +
-      `if(b.some(hit))return JSON.stringify({e:h+" is blocked by SAFARI_MCP_BLOCKED_DOMAINS."});` +
-      `if(a.length&&!a.some(hit))return JSON.stringify({e:h+" is not in SAFARI_MCP_ALLOWED_DOMAINS."});return ""})` +
+      `if(b.some(hit))return JSON.stringify({e:h+" is blocked by SAFARI_APP_BLOCKED_DOMAINS."});` +
+      `if(a.length&&!a.some(hit))return JSON.stringify({e:h+" is not in SAFARI_APP_ALLOWED_DOMAINS."});return ""})` +
       `(${JSON.stringify(this.allow)},${JSON.stringify(this.block)}) || `;
   }
 
@@ -103,7 +105,7 @@ export class Session {
   async sync() {
     const s = this.state;
     if (!s.windowId) { s.tabs = []; return s.tabs; }
-    const info = await safari.listTabs(s.windowId);
+    const info = await this.transport.listTabs(s.windowId);
     if (!info) { this.reset(); return s.tabs; }
     if (s.adopted) {
       s.tabs = followTabs(s.tabs, info.tabs, s.count || info.tabs.length);
@@ -124,7 +126,7 @@ export class Session {
     const marks = [];
     for (const t of info.tabs) {
       let mark = '';
-      try { mark = await safari.doJS(s.windowId, t.index, 'window.__smcp ? String(window.__smcp.tabId) : ""'); } catch {}
+      try { mark = await this.transport.run(s.windowId, t.index, 'window.__safariApp ? String(window.__safariApp.tabId) : ""'); } catch {}
       marks.push(Number(mark) || 0);
     }
     const old = new Map(s.tabs.map((t) => [t.id, t]));
@@ -148,14 +150,14 @@ export class Session {
     if (this.state.windowId) return true;
     if (!create) return false;
     const [w, h] = this.size;
-    this.state.windowId = await safari.newWindow(w || 1280, h || 900, this.place);
+    this.state.windowId = await this.transport.newWindow(w || 1280, h || 900, this.place);
     this.state.tabs = [{ id: this.state.nextId++, index: 1, url: 'about:blank', title: '' }];
     this.save();
     // If other windows cover the new one completely, let a corner show where there is room.
-    await safari.reveal(this.state.windowId);
+    await this.transport.reveal(this.state.windowId);
     if (this.showFor) {
       try {
-        await safari.raise(this.state.windowId);
+        await this.transport.raise(this.state.windowId);
         await run('/usr/bin/open', ['-b', this.showFor]);
       } catch {}
     }
@@ -167,7 +169,7 @@ export class Session {
       await this.ensureGroup(true);
       return this.state.tabs[0];
     }
-    const index = await safari.newTab(this.state.windowId);
+    const index = await this.transport.newTab(this.state.windowId);
     const tab = { id: this.state.nextId++, index, url: 'about:blank', title: '', own: true };
     if (this.state.adopted) {
       this.state.tabs.push(tab);
@@ -187,7 +189,7 @@ export class Session {
     const t = await this.tab(tabId);
     if (this.state.adopted && !t.own) throw new ToolError(`Tab ${t.id} is the user's own tab. Leave it open.`);
     const last = this.state.tabs.length === 1;
-    await safari.closeTab(this.state.windowId, t.index);
+    await this.transport.closeTab(this.state.windowId, t.index);
     if (last) this.reset();
     else {
       this.state.tabs = this.state.tabs.filter((x) => x.id !== t.id);
@@ -218,7 +220,7 @@ export class Session {
   // ---------- running code in a page ----------
   async raw(t, source, expectCount = 0) {
     try {
-      return await safari.doJS(this.state.windowId, t.index, source, expectCount);
+      return await this.transport.run(this.state.windowId, t.index, source, expectCount);
     } catch (e) {
       if (e.code === 'NOWINDOW') {
         this.reset();
@@ -237,7 +239,7 @@ export class Session {
     const id = `j${process.pid}_${++this.job}`;
     const src =
       `(${RUNTIME_SOURCE})(${t.id}, ${JSON.stringify(this.cfg)});\n` +
-      `${this.guardSource()}window.__smcp.call(${JSON.stringify(id)}, ${fnSource})`;
+      `${this.guardSource()}window.__safariApp.call(${JSON.stringify(id)}, ${fnSource})`;
     let out;
     try {
       out = await this.raw(t, src, this.state.adopted ? 0 : this.state.tabs.length);
@@ -253,7 +255,7 @@ export class Session {
       if (Date.now() > deadline) throw new ToolError(`The page did not finish within ${Math.round(timeout / 1000)} seconds.`);
       await sleep(50);
       try {
-        out = await this.raw(t, `window.__smcp && window.__smcp.poll ? window.__smcp.poll(${JSON.stringify(id)}) : '{"gone":1}'`);
+        out = await this.raw(t, `window.__safariApp && window.__safariApp.poll ? window.__safariApp.poll(${JSON.stringify(id)}) : '{"gone":1}'`);
       } catch (e) {
         if (e.code === 'NOVALUE') return { __navigated: true };
         throw this.friendly(e);
@@ -288,14 +290,14 @@ export class Session {
         // One round trip both reads the state and installs the runtime on a new document, so
         // console and network capture start as early as possible.
         st = await this.raw(t,
-          `(function(){var had=window.__smcp?(window.__smcp.unloading?2:1):0;` +
+          `(function(){var had=window.__safariApp?(window.__safariApp.unloading?2:1):0;` +
           `if(!had){try{(${RUNTIME_SOURCE})(${t.id}, ${JSON.stringify(this.cfg)})}catch(e){}}` +
           `return document.readyState+"|"+had+"|"+location.href})()`);
       } catch (e) {
         if (e instanceof ToolError) return navigated;
         st = 'none|9|';
       }
-      if (process.env.SAFARI_MCP_DEBUG) console.error('[settle]', Date.now() % 100000, st, 'navigated=' + navigated);
+      if (process.env.SAFARI_APP_DEBUG) console.error('[settle]', Date.now() % 100000, st, 'navigated=' + navigated);
       const [ready, mark] = st.split('|');
       const href = st.split('|').slice(2).join('|');
       if (mark === '1' && (ready === 'complete' || !navigated)) return navigated;
@@ -327,16 +329,16 @@ export class Session {
     if (!sameDoc) {
       // Mark the outgoing document so settle() can tell it apart from the page that replaces it.
       try {
-        await this.raw(t, `(${RUNTIME_SOURCE})(${t.id}, ${JSON.stringify(this.cfg)}); window.__smcp.unloading = Date.now(); "ok"`);
+        await this.raw(t, `(${RUNTIME_SOURCE})(${t.id}, ${JSON.stringify(this.cfg)}); window.__safariApp.unloading = Date.now(); "ok"`);
       } catch {}
     }
     try {
-      await safari.setURL(this.state.windowId, t.index, url);
+      await this.transport.setURL(this.state.windowId, t.index, url);
     } catch (e) {
       if (e.code !== 'COUNT') throw this.friendly(e);
       await this.sync();
       const again = await this.tab(tabId);
-      await safari.setURL(this.state.windowId, again.index, url);
+      await this.transport.setURL(this.state.windowId, again.index, url);
     }
     await this.settle(tabId, { maxMs: 30000, firstWait: sameDoc ? 200 : 40, allowBlank: /^about:/i.test(url) });
     return this.infoOrTab(tabId);
@@ -360,11 +362,11 @@ export class Session {
   async capture(tabId) {
     const t = await this.tab(tabId);
     try {
-      await safari.showTab(this.state.windowId, t.index);
+      await this.transport.showTab(this.state.windowId, t.index);
     } catch (e) {
       if (e.code !== 'COUNT') throw this.friendly(e);
       await this.sync();
-      await safari.showTab(this.state.windowId, (await this.tab(tabId)).index);
+      await this.transport.showTab(this.state.windowId, (await this.tab(tabId)).index);
     }
     let info = await this.op(tabId, 'info');
     if (info.__navigated) { await this.settle(tabId); info = await this.op(tabId, 'info'); }
@@ -375,7 +377,7 @@ export class Session {
     let paint = await this.op(tabId, 'painted', { wait: 400 });
     // Never move the user's own window.
     if (!paint.painted && !this.state.adopted) {
-      const r = await safari.reveal(this.state.windowId);
+      const r = await this.transport.reveal(this.state.windowId);
       if (r.state === 'moved' || r.state === 'visible') paint = await this.op(tabId, 'painted', { wait: 1500 });
     }
     if (!paint.painted && this.foreground === 'auto' && !this.state.adopted) {
@@ -384,7 +386,7 @@ export class Session {
           'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.js'], { timeout: 10000 })).stdout.trim();
         if (front && front !== 'com.apple.Safari') restore = front;
       } catch {}
-      await safari.raise(this.state.windowId);
+      await this.transport.raise(this.state.windowId);
       paint = await this.op(tabId, 'painted', { wait: 2500 });
     }
     stale = !paint.painted;
@@ -392,7 +394,7 @@ export class Session {
     if (this.cfg.indicator) {
       try { await this.op(tabId, 'quiet', { ms: 4000 }); await this.op(tabId, 'painted', { wait: 400 }); } catch {}
     }
-    const bounds = await safari.windowBounds(this.state.windowId);
+    const bounds = await this.transport.windowBounds(this.state.windowId);
     const file = join(scratchDir(), `cap-${process.pid}-${++this.job}.png`);
     let buf;
     try {

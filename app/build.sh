@@ -1,18 +1,21 @@
 #!/bin/bash
-# Builds build/Safari Sidekick.app from the engine in this repository.
+# Builds build/<name>.app from the engine in this repository. The name and identifiers come from brand.json.
 #   NODE_BINARY=/path/to/node   an official Node build (18 or newer) to put inside the app; default: the node on PATH
 #   SIGN_ID="Developer ID Application: ..."   sign for distribution; default: ad-hoc signature for local use
+#   TEAM_ID=XXXXXXXXXX   your Apple team ID, for a signed build's app group; default: a local-only group
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NAME="Safari Sidekick"
-APP="build/$NAME.app"
 NODE="${NODE_BINARY:-$(command -v node)}"
+brand() { "$NODE" scripts/brand.js --get "$1"; }
+fill() { "$NODE" scripts/brand.js --fill "$@"; }
+NAME="$(brand name)"
+BUNDLE_ID="$(brand bundleId)"
+APP="build/$NAME.app"
 ARCH="$(lipo -archs "$NODE")"
 VERSION="$("$NODE" -p "require('./package.json').version")"
 SIGN="${SIGN_ID:--}"
 # The app and its Safari extension share a folder through this app group. It must start with the team ID.
-TEAM_ID="${TEAM_ID:-DX7MCA54J8}"
-APPGROUP="$TEAM_ID.com.philipglenn.safarisidekick"
+if [ -n "${TEAM_ID:-}" ]; then APPGROUP="$TEAM_ID.$BUNDLE_ID"; else APPGROUP="group.$BUNDLE_ID"; fi
 
 rm -rf "$APP" build/icon.iconset
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/engine"
@@ -27,23 +30,26 @@ lipo -create "${TARGETS[@]}" -output "$APP/Contents/MacOS/$NAME"
 rm -f "${TARGETS[@]}"
 
 # The Safari extension: a toolbar button that opens this app. It must be sandboxed.
-EXT="$APP/Contents/PlugIns/SidekickExtension.appex"
+EXT="$APP/Contents/PlugIns/SafariAppExtension.appex"
 mkdir -p "$EXT/Contents/MacOS" "$EXT/Contents/Resources"
 TARGETS=()
 for a in $ARCH; do
-  swiftc -O -target "$a-apple-macos13" -parse-as-library -application-extension -module-name SidekickExtension \
+  swiftc -O -target "$a-apple-macos13" -parse-as-library -application-extension -module-name SafariAppExtension \
     -Xlinker -e -Xlinker _NSExtensionMain -o "build/ext-$a" app/extension/Handler.swift
   TARGETS+=("build/ext-$a")
 done
-lipo -create "${TARGETS[@]}" -output "$EXT/Contents/MacOS/SidekickExtension"
+lipo -create "${TARGETS[@]}" -output "$EXT/Contents/MacOS/SafariAppExtension"
 rm -f "${TARGETS[@]}"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__APPGROUP__/$APPGROUP/g" app/extension/Info.plist > "$EXT/Contents/Info.plist"
+fill "$EXT/Contents/Info.plist"
 cp -R app/extension/web/ "$EXT/Contents/Resources/"
 # The panel is the chat page, with a transport that goes through the extension.
 sed 's#<script src="ui.js"></script>#<script src="transport.js"></script>\
 <script src="ui.js"></script>#' src/chat.html > "$EXT/Contents/Resources/sidebar.html"
 cp src/chat-ui.js "$EXT/Contents/Resources/ui.js"
 sed -i '' "s/__VERSION__/$VERSION/g" "$EXT/Contents/Resources/manifest.json"
+# Put the name from brand.json into the extension's pages and scripts.
+for f in "$EXT"/Contents/Resources/*.js "$EXT"/Contents/Resources/*.json "$EXT"/Contents/Resources/*.html; do fill "$f"; done
 
 cp "$NODE" "$APP/Contents/Helpers/node"
 # Node's licence must travel with it. Official builds keep it next to bin/.
@@ -51,8 +57,9 @@ NODE_LICENSE="$(dirname "$(dirname "$NODE")")/LICENSE"
 [ -f "$NODE_LICENSE" ] || { echo "Node's LICENSE was not found next to $NODE. Use an official Node build." >&2; exit 1; }
 cp "$NODE_LICENSE" "$APP/Contents/Resources/node-LICENSE"
 chmod 755 "$APP/Contents/Helpers/node"
-cp -R bin src package.json LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/engine/"
+cp -R bin src scripts package.json brand.json LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/engine/"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__APPGROUP__/$APPGROUP/g" app/Info.plist > "$APP/Contents/Info.plist"
+fill "$APP/Contents/Info.plist"
 sed "s/__APPGROUP__/$APPGROUP/g" app/app.entitlements > build/app.entitlements
 sed "s/__APPGROUP__/$APPGROUP/g" app/extension/extension.entitlements > build/extension.entitlements
 
@@ -70,6 +77,8 @@ swift app/icon.swift build/toolbar-1024.png toolbar
 for s in 16 19 32 38; do sips -z $s $s build/toolbar-1024.png --out "$EXT/Contents/Resources/icons/toolbar-$s.png" > /dev/null; done
 rm -rf build/icon.iconset build/icon-1024.png build/toolbar-1024.png
 
+# Copies from synced folders (Desktop, Documents) carry extended attributes that codesign refuses.
+xattr -cr "$APP"
 OPTS=(--force --options runtime)
 [ "$SIGN" != "-" ] && OPTS+=(--timestamp)
 codesign "${OPTS[@]}" --entitlements build/extension.entitlements -s "$SIGN" "$EXT"
@@ -83,6 +92,6 @@ if [ -d "$INSTALLED" ]; then
   LSR=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
   pluginkit -r "$EXT" 2>/dev/null || true
   "$LSR" -u "$APP" 2>/dev/null || true
-  pluginkit -a "$INSTALLED/Contents/PlugIns/SidekickExtension.appex" 2>/dev/null || true
+  pluginkit -a "$INSTALLED/Contents/PlugIns/SafariAppExtension.appex" 2>/dev/null || true
 fi
 echo "Built $APP ($VERSION, $ARCH)"

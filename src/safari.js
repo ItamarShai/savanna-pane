@@ -1,7 +1,7 @@
 // AppleScript operations on Safari windows and tabs.
 import { osa, run, withSource, SafariError } from './osa.js';
 
-const MARK = '@@SMCP:';
+const MARK = '@@SAFARI_APP:';
 
 const DO_JS = `
 on run argv
@@ -329,7 +329,7 @@ export async function reveal(windowId) {
 }
 
 // Brings the session window to the front of everything, so Safari paints it. Only used when the
-// user opts in with SAFARI_MCP_FOREGROUND=auto, because it takes keyboard focus for a moment.
+// user opts in with SAFARI_APP_FOREGROUND=auto, because it takes keyboard focus for a moment.
 export async function raise(windowId) {
   const out = await osa(
     `on run argv

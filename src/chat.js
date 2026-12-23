@@ -1,4 +1,4 @@
-// `safari-mcp chat`: a chat page in Safari, next to the window Claude drives.
+// `SAFARI_APP chat`: a chat page in Safari, next to the window Claude drives.
 // The page talks to a small server on 127.0.0.1, which runs Claude Code headlessly for each
 // message. Claude Code supplies the account: a Claude subscription login, or ANTHROPIC_API_KEY.
 import { createServer } from 'node:http';
@@ -12,9 +12,12 @@ import { delimiter } from 'node:path';
 import { osa, run } from './osa.js';
 import { Session } from './session.js';
 import * as safari from './safari.js';
+import { createTransport } from './transport.js';
+import { SAFARI_APP, fillBrand, githubRepo } from './brand.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const RELEASES = 'https://api.github.com/repos/philipvox/safari-mcp/releases/latest';
+// Checks for a newer release only when brand.json names this app's own GitHub repository.
+const RELEASES = githubRepo() ? `https://api.github.com/repos/${githubRepo()}/releases/latest` : '';
 
 // True when version a (like "v0.7.1") is newer than b (like "0.7.0").
 export function newerVersion(a, b) {
@@ -24,7 +27,7 @@ export function newerVersion(a, b) {
   return false;
 }
 
-const BIN = fileURLToPath(new URL('../bin/safari-mcp.js', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin/safari-app.js', import.meta.url));
 const PAGE = fileURLToPath(new URL('./chat.html', import.meta.url));
 const UI = fileURLToPath(new URL('./chat-ui.js', import.meta.url));
 
@@ -116,12 +119,12 @@ export function friendlyError(text, { app = false } = {}) {
   const t = String(text || '');
   if (/invalid (x-)?api.?key|authentication_error|Fix external API key/i.test(t)) {
     return app
-      ? 'Anthropic did not accept the API key. Choose Remove API Key… from the Safari Sidekick menu, then add a working key or sign in with your Claude account.'
+      ? `Anthropic did not accept the API key. Choose Remove API Key… from the ${SAFARI_APP.name} menu, then add a working key or sign in with your Claude account.`
       : 'Anthropic did not accept the API key in ANTHROPIC_API_KEY. Check it, or unset it to use your Claude sign-in.';
   }
   if (/credit balance is too low/i.test(t)) return 'Your Anthropic account has no API credit left. Add credit in the Anthropic Console, or sign in with your Claude plan instead.';
   if (/not logged in|run \/login|oauth token has expired|token has expired/i.test(t)) {
-    return app ? 'Claude Code is signed out. Quit and reopen Safari Sidekick, then choose Sign in to Claude Code.' : 'Claude Code is signed out. Run `claude auth login`, then try again.';
+    return app ? `Claude Code is signed out. Quit and reopen ${SAFARI_APP.name}, then choose Sign in to Claude Code.` : 'Claude Code is signed out. Run `claude auth login`, then try again.';
   }
   return t;
 }
@@ -235,7 +238,7 @@ end run`;
 // A profile name may only be a simple word, because it becomes a folder name and part of a shell command.
 export function profileDir(name) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(String(name))) throw new Error('A profile name can use letters, digits, - and _ (up to 40 characters).');
-  return join(homedir(), 'Library', 'Application Support', 'safari-mcp', 'profiles', String(name));
+  return join(homedir(), 'Library', 'Application Support', SAFARI_APP.id, 'profiles', String(name));
 }
 
 // `profile` gives the chat its own Claude Code sign-in, separate from the one Claude Code itself uses.
@@ -251,7 +254,7 @@ export function withClaudePath(path = '') {
 export async function startChat({ port = 0, open = true, model, profile, app = false } = {}) {
   const token = randomBytes(16).toString('hex');
   const chatId = randomBytes(4).toString('hex');
-  const workdir = join(homedir(), 'Library', 'Caches', 'safari-mcp', 'chat-work');
+  const workdir = join(homedir(), 'Library', 'Caches', SAFARI_APP.id, 'chat-work');
   mkdirSync(workdir, { recursive: true });
   const [sw, sh] = await screenWidth();
   const chatWidth = Math.min(440, Math.round(sw * 0.34));
@@ -262,9 +265,10 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
     PATH: withClaudePath(process.env.PATH),
     // Put the browsing window to the right of the chat, and keep the chat in front of it.
-    SAFARI_MCP_WINDOW_POS: `${chatWidth},30`,
-    SAFARI_MCP_WINDOW_SIZE: process.env.SAFARI_MCP_WINDOW_SIZE || `${Math.max(700, Math.min(1280, sw - chatWidth))}x${Math.max(500, Math.min(900, sh - 10))}`
+    SAFARI_APP_WINDOW_POS: `${chatWidth},30`,
+    SAFARI_APP_WINDOW_SIZE: process.env.SAFARI_APP_WINDOW_SIZE || `${Math.max(700, Math.min(1280, sw - chatWidth))}x${Math.max(500, Math.min(900, sh - 10))}`
   };
+  const transport = createTransport(env);
   const state = { sessionId: null, tools: {}, streamed: false, pageSent: '', app };
   let child = null, busy = false;
 
@@ -297,9 +301,9 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   // The app asks GitHub once per launch whether a newer release exists. Nothing about the user is sent.
   let update = null;
   if (app) {
-    fetch(RELEASES, { headers: { 'user-agent': 'safari-sidekick', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) })
+    if (RELEASES) fetch(RELEASES, { headers: { 'user-agent': SAFARI_APP.id, accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j && newerVersion(j.tag_name, VERSION)) update = { version: String(j.tag_name).replace(/^v/, ''), url: 'https://philipvox.github.io/safari-mcp/' }; })
+      .then((j) => { if (j && newerVersion(j.tag_name, VERSION)) update = { version: String(j.tag_name).replace(/^v/, ''), url: SAFARI_APP.homepage || `${SAFARI_APP.repository}/releases/latest` }; })
       .catch(() => {});
   }
   let checking = null;
@@ -307,7 +311,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   async function safariProbe() {
     if (safariOk) return { ok: true };
     try {
-      if (!probe) probe = new Session({ env: { ...env, SAFARI_MCP_WINDOW_POS: '', SAFARI_MCP_SHOW_FOR: '' } });
+      if (!probe) probe = new Session({ env: { ...env, SAFARI_APP_WINDOW_POS: '', SAFARI_APP_SHOW_FOR: '' } });
       await probe.ensureGroup(true);
       const r = await probe.page(probe.state.tabs[0].id, 'function(){return 1+1}');
       if (r !== 2) return { ok: false, code: 'OSA', message: 'Safari gave an unexpected answer.' };
@@ -332,12 +336,12 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
 
   // The session's own Safari window, and the chat page, never count as "the page you are on".
   const sessionName = `chat-${chatId}`;
-  const ownSession = () => new Session({ name: sessionName, env: { ...env, SAFARI_MCP_SHOW_FOR: '' } });
+  const ownSession = () => new Session({ name: sessionName, env: { ...env, SAFARI_APP_SHOW_FOR: '' } });
   const homeWindow = (s) => (s.state.adopted ? s.state.home && s.state.home.windowId : s.state.windowId);
   async function frontPage() {
     const skip = [homeWindow(ownSession())].filter(Boolean);
     const base = `http://127.0.0.1:${server.address().port}/`;
-    const wins = (await safari.allTabs()).map((w) => ({ ...w, tabs: w.tabs.filter((t) => !t.url.startsWith(base)) }));
+    const wins = (await transport.allTabs()).map((w) => ({ ...w, tabs: w.tabs.filter((t) => !t.url.startsWith(base)) }));
     return safari.pickFront(wins, skip);
   }
 
@@ -348,13 +352,13 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     if (front) {
       tab = await frontPage();
       if (!tab) throw new Error('There is no web page open in Safari to add.');
-      page = JSON.parse(await safari.doJS(tab.windowId, tab.index, COLLECT));
+      page = JSON.parse(await transport.run(tab.windowId, tab.index, COLLECT));
     } else if (context && context.url) {
       page = {
         url: String(context.url).slice(0, 4000), title: String(context.title || '').slice(0, 500),
         text: String(context.text || '').slice(0, 40000), selection: String(context.selection || '').slice(0, 10000)
       };
-      tab = safari.pickTab(await safari.allTabs(), page.url, [homeWindow(s)].filter(Boolean));
+      tab = safari.pickTab(await transport.allTabs(), page.url, [homeWindow(s)].filter(Boolean));
     }
     if (page && tab) return { page, tabId: s.adopt(tab.windowId, tab).id };
     s.leave();
@@ -366,7 +370,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     const s = ownSession();
     if (!s.state.windowId) return;
     for (const t of s.state.tabs) {
-      safari.doJS(s.state.windowId, t.index, 'window.__smcp && window.__smcp.badgeDone ? (window.__smcp.badgeDone(), "ok") : "none"').catch(() => {});
+      transport.run(s.state.windowId, t.index, 'window.__safariApp && window.__safariApp.badgeDone ? (window.__safariApp.badgeDone(), "ok") : "none"').catch(() => {});
     }
   }
 
@@ -446,7 +450,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     // The page's script holds no secrets, so it loads without the token.
     if (okHost && req.method === 'GET' && url.pathname === '/ui.js') {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
-      return res.end(readFileSync(UI, 'utf8'));
+      return res.end(fillBrand(readFileSync(UI, 'utf8')));
     }
     const given = req.headers['x-chat-token'] || url.searchParams.get('t');
     if (!okHost || given !== token) return json(res, 403, { error: 'forbidden' });
@@ -456,7 +460,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
           'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
           'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:"
         });
-        return res.end(readFileSync(PAGE, 'utf8'));
+        return res.end(fillBrand(readFileSync(PAGE, 'utf8')));
       }
       if (req.method === 'GET' && url.pathname === '/api/status') return json(res, 200, { ...(await claudeStatus(env)), profile: profile || '', busy, app, installing, installError, safariOk, update, version: VERSION });
       if (req.method === 'GET' && url.pathname === '/api/front-page') {
@@ -530,7 +534,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   let chatWindow = null;
   if (open) {
     chatWindow = Number(await osa(OPEN_CHAT, [link, chatWidth, Math.min(sh, 900)]));
-    env.SAFARI_MCP_KEEP_FRONT = String(chatWindow);
+    env.SAFARI_APP_KEEP_FRONT = String(chatWindow);
   }
   const close = () => new Promise((resolve) => {
     if (child) { child.stopRequested = true; child.kill('SIGTERM'); }
@@ -545,6 +549,6 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
 // Only the settings the MCP server needs are passed to it, never the whole environment.
 function pick(env) {
   const out = {};
-  for (const k of Object.keys(env)) if (k.startsWith('SAFARI_MCP_') || k === 'PATH' || k === 'HOME') out[k] = env[k];
+  for (const k of Object.keys(env)) if (k.startsWith('SAFARI_APP_') || k === 'PATH' || k === 'HOME') out[k] = env[k];
   return out;
 }

@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SAFARI_APP } from './brand.js';
 
 export class SafariError extends Error {
   constructor(message, code) {
@@ -69,7 +70,7 @@ export function run(cmd, args, { timeout = 60000, input } = {}) {
 
 let scratch;
 export function scratchDir() {
-  if (!scratch) scratch = mkdtempSync(join(tmpdir(), 'safari-mcp-'));
+  if (!scratch) scratch = mkdtempSync(join(tmpdir(), `${SAFARI_APP.id}-`));
   return scratch;
 }
 

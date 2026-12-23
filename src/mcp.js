@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 import { Session } from './session.js';
 import { TOOLS, INSTRUCTIONS, callTool } from './tools.js';
+import { SAFARI_APP } from './brand.js';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 export const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -24,7 +25,7 @@ export async function handle(msg, session) {
       return ok({
         protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: 'safari-mcp', title: 'Safari', version: PKG.version },
+        serverInfo: { name: SAFARI_APP.id, title: 'Safari', version: PKG.version },
         instructions: INSTRUCTIONS
       });
     }

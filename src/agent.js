@@ -1,4 +1,4 @@
-// `safari-mcp run "<task>"`: hand a task to Claude and let it drive Safari.
+// `SAFARI_APP run "<task>"`: hand a task to Claude and let it drive Safari.
 // Default: Claude Code in headless mode, which uses your Claude subscription login.
 // --api: the Anthropic API directly, which needs an API key and the @anthropic-ai/sdk package.
 import { spawn } from 'node:child_process';
@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Session } from './session.js';
 import { TOOLS, INSTRUCTIONS, callTool } from './tools.js';
+import { SAFARI_APP } from './brand.js';
 
-const BIN = fileURLToPath(new URL('../bin/safari-mcp.js', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin/safari-app.js', import.meta.url));
 
 export function serverCommand() {
   return { command: process.execPath, args: [BIN, 'serve'] };
@@ -17,7 +18,7 @@ export function serverCommand() {
 
 // Subscription path. Claude Code starts this server over MCP and may use only its tools.
 export function runWithClaudeCode(task, { model, verbose } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'safari-mcp-run-'));
+  const dir = mkdtempSync(join(tmpdir(), `${SAFARI_APP.id}-run-`));
   const cfg = join(dir, 'mcp.json');
   writeFileSync(cfg, JSON.stringify({ mcpServers: { safari: serverCommand() } }));
   const args = ['-p', task, '--mcp-config', cfg, '--strict-mcp-config', '--allowedTools', 'mcp__safari'];
@@ -93,7 +94,7 @@ export async function runWithAPI(task, { model, maxSteps } = {}) {
   try {
     ({ default: Anthropic } = await import('@anthropic-ai/sdk'));
   } catch {
-    console.error('API mode needs the Anthropic SDK. Install it next to safari-mcp with: npm install @anthropic-ai/sdk');
+    console.error(`API mode needs the Anthropic SDK. Install it next to ${SAFARI_APP.id} with: npm install @anthropic-ai/sdk`);
     return 1;
   }
   const client = new Anthropic(); // reads ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN from the environment

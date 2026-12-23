@@ -6,8 +6,10 @@ import SafariServices
 private let appURL = Bundle.main.bundleURL
     .deletingLastPathComponent()  // PlugIns
     .deletingLastPathComponent()  // Contents
-    .deletingLastPathComponent()  // Safari Sidekick.app
-private let group = Bundle.main.object(forInfoDictionaryKey: "SidekickAppGroup") as? String ?? ""
+    .deletingLastPathComponent()  // the app (SAFARI_APP.app)
+// The name, filled in from brand.json by the build.
+private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "SAFARI_APP"
+private let group = Bundle.main.object(forInfoDictionaryKey: "SafariAppGroup") as? String ?? ""
 
 @objc(SafariWebExtensionHandler)
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
@@ -93,8 +95,8 @@ enum Relay {
         withServer(launch: launch) { s in
             guard let s, let url = URL(string: "http://127.0.0.1:\(s.port)\(path)") else {
                 return reply(launch
-                    ? ["error": "Safari Sidekick did not start. Open it from your Applications folder.", "code": "NOT_RUNNING"]
-                    : ["error": "Safari Sidekick is not running.", "code": "NOT_RUNNING"])
+                    ? ["error": "\(appName) did not start. Open it from your Applications folder.", "code": "NOT_RUNNING"]
+                    : ["error": "\(appName) is not running.", "code": "NOT_RUNNING"])
             }
             var r = URLRequest(url: url)
             r.httpMethod = method
