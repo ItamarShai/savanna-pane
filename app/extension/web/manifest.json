@@ -1,14 +1,14 @@
 {
-  "manifest_version": 3,
+  "manifest_version": 2,
   "name": "{{SAFARI_APP}}",
   "version": "__VERSION__",
   "description": "Ask Claude about the page you are on, or have it do things on the page for you.",
   "icons": { "48": "icons/icon-48.png", "96": "icons/icon-96.png", "128": "icons/icon-128.png", "256": "icons/icon-256.png", "512": "icons/icon-512.png" },
-  "background": { "service_worker": "background.js" },
-  "action": {
+  "background": { "scripts": ["background.js"], "persistent": true },
+  "browser_action": {
     "default_title": "{{SAFARI_APP}}",
     "default_icon": { "16": "icons/toolbar-16.png", "19": "icons/toolbar-19.png", "32": "icons/toolbar-32.png", "38": "icons/toolbar-38.png" }
   },
   "permissions": ["nativeMessaging", "activeTab", "scripting"],
-  "web_accessible_resources": [{ "resources": ["sidebar.html", "ui.js", "transport.js"], "matches": ["<all_urls>"] }]
+  "web_accessible_resources": ["sidebar.html", "ui.js", "transport.js"]
 }

@@ -3,11 +3,20 @@
 // or a panel inside one, reach the app's local server directly.
 const APP = '{{SAFARI_APP_BUNDLE_ID}}';
 const native = (msg) => browser.runtime.sendNativeMessage(APP, msg);
+// The extension uses Manifest V2 because only there can Safari keep its background page running
+// (persistent: true), which the job bridge needs. These helpers keep the code working under V3 too.
+const toolbarButton = browser.action || browser.browserAction;
+const injectFunc = (tabId, func, args) => browser.scripting
+  ? browser.scripting.executeScript({ target: { tabId }, func, args })
+  : browser.tabs.executeScript(tabId, { code: `(${func})(...${JSON.stringify(args)})` });
+const injectFile = (tabId, file) => browser.scripting
+  ? browser.scripting.executeScript({ target: { tabId }, files: [file] })
+  : browser.tabs.executeScript(tabId, { file });
 
-browser.action.onClicked.addListener(async (tab) => {
+toolbarButton.onClicked.addListener(async (tab) => {
   try {
-    await browser.scripting.executeScript({ target: { tabId: tab.id }, func: (id) => { window.__safariAppTab = id; }, args: [tab.id] });
-    await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ['panel.js'] });
+    await injectFunc(tab.id, (id) => { window.__safariAppTab = id; }, [tab.id]);
+    await injectFile(tab.id, 'panel.js');
   } catch (e) {
     // Safari's own pages (start page, settings, PDFs) cannot hold a panel: open the app instead.
     native({ action: 'open' }).catch(() => {});
@@ -35,7 +44,7 @@ const OPS = {
     const tab = await browser.tabs.create(opts);
     return { tabId: tab.id, windowId: tab.windowId, index: tab.index, url: tab.url || opts.url };
   },
-  async ping() { return { pong: true, version: browser.runtime.getManifest().version }; }
+  async ping() { const m = browser.runtime.getManifest(); return { pong: true, version: m.version, manifest: m.manifest_version }; }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const api = async (method, path, body) => {
@@ -61,7 +70,7 @@ let polling = false;
 async function pollJobs() {
   if (polling) return;
   polling = true;
-  const info = encodeURIComponent(JSON.stringify({ version: browser.runtime.getManifest().version, ops: Object.keys(OPS) }));
+  const info = encodeURIComponent(JSON.stringify({ version: browser.runtime.getManifest().version, manifest: browser.runtime.getManifest().manifest_version, ops: Object.keys(OPS) }));
   let failures = 0;
   for (;;) {
     try {
