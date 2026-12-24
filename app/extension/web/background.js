@@ -273,8 +273,13 @@ async function registerHooks() {
   } catch (e) { console.warn('[bridge] could not register page hooks:', String((e && e.message) || e)); }
 }
 registerHooks();
-const api = async (method, path, body) => {
-  const r = await native({ action: 'api', method, path, body, launch: false });
+// Safari now and then loses the answer to a native message; without a time limit the caller
+// (the job loop above all) would wait for it forever.
+const api = async (method, path, body, ms = 10000) => {
+  const r = await Promise.race([
+    native({ action: 'api', method, path, body, launch: false }),
+    sleep(ms).then(() => { throw new Error(`No answer from the app in ${ms / 1000} s.`); })
+  ]);
   if (!r || r.error) throw new Error((r && r.error) || 'The app did not answer.');
   if (r.status !== 200) throw new Error(`The app answered ${r.status}.`);
   return r.body ? JSON.parse(r.body) : {};
@@ -318,7 +323,7 @@ async function pollJobs() {
   let failures = 0;
   for (;;) {
     try {
-      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${info()}`);
+      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${info()}`, undefined, 30000);
       failures = 0;
       // A job can come twice if its acknowledgement was slow; run it once.
       if (job && !seenJobs.has(job.id)) {

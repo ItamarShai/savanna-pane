@@ -34,7 +34,7 @@
     var out = [], lines = md.split('\n'), i = 0, para = [], list = null;
     function flush() {
       if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; }
-      if (list) { out.push('<' + list.tag + '>' + list.items.map(function (x) { return '<li>' + inline(x) + '</li>'; }).join('') + '</' + list.tag + '>'); list = null; }
+      if (list) { out.push('<' + list.tag + (list.start > 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.map(function (x) { return '<li>' + inline(x) + '</li>'; }).join('') + '</' + list.tag + '>'); list = null; }
     }
     for (; i < lines.length; i++) {
       var line = lines[i];
@@ -49,7 +49,7 @@
       if (!line.trim()) { flush(); continue; }
       if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flush(); out.push('<h3>' + inline(m[1]) + '</h3>'); continue; }
       if ((m = line.match(/^\s*[-*]\s+(.*)$/))) { if (para.length || (list && list.tag !== 'ul')) flush(); list = list || { tag: 'ul', items: [] }; list.items.push(m[1]); continue; }
-      if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (para.length || (list && list.tag !== 'ol')) flush(); list = list || { tag: 'ol', items: [] }; list.items.push(m[1]); continue; }
+      if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (para.length || (list && list.tag !== 'ol')) flush(); list = list || { tag: 'ol', items: [], start: parseInt(line, 10) || 1 }; list.items.push(m[1]); continue; }
       if (list) flush();
       para.push(line.trim());
     }
@@ -57,18 +57,85 @@
     return out.join('');
   }
 
+  // ----- smooth reveal -----
+  // Text arrives in bursts. It is held in `queued` and revealed a few characters per frame, faster
+  // when more is waiting, so it reads as steady writing. Finished paragraphs are drawn once; only
+  // the paragraph still being written is redrawn.
+  var queued = '', frame = 0, instant = false, doneLen = 0, doneEl = null, liveEl = null;
+  // How often text arrives, smoothed: the reveal spreads each burst over about that long, so it
+  // keeps moving between bursts instead of catching up and stopping.
+  var lastArrival = 0, gap = 250, speed = 0.06;
+  function arrived() {
+    var now = Date.now();
+    if (lastArrival && now - lastArrival < 3000) gap = gap * 0.7 + (now - lastArrival) * 0.3;
+    lastArrival = now;
+    // A steady speed that shows what is waiting over a little longer than the gap between bursts
+    // (0.4 to 1.2 s), between 50 and 150 characters a second; faster only when a lot is waiting.
+    speed = Math.max(0.05, queued.length / Math.min(1200, Math.max(400, gap * 1.5)));
+    if (queued.length < 500) speed = Math.min(speed, 0.15);
+  }
+  function startReply() {
+    current = add(el('div', 'msg claude'));
+    doneEl = current.appendChild(el('div', 'blocks'));
+    liveEl = current.appendChild(el('div', 'blocks'));
+    doneLen = 0; steps = null;
+  }
+  // Where the finished part of the text ends: the last blank line outside a code block.
+  function boundary(t) {
+    var at = 0, re = /\n\s*\n/g, m;
+    while ((m = re.exec(t))) {
+      var before = t.slice(0, m.index);
+      if ((before.match(/^```/gm) || []).length % 2 === 0) at = m.index + m[0].length;
+    }
+    return at;
+  }
+  function paint() {
+    if (!current) return;
+    var stick = atBottom();
+    var b = boundary(text);
+    if (b > doneLen) { doneEl.insertAdjacentHTML('beforeend', render(text.slice(doneLen, b))); doneLen = b; }
+    liveEl.innerHTML = render(text.slice(doneLen));
+    if (stick) log.scrollTop = log.scrollHeight;
+  }
+  var lastStep = 0, carry = 0;
+  function step(now) {
+    frame = 0;
+    if (!queued) { lastStep = 0; return; }
+    var dt = lastStep ? Math.min(100, now - lastStep) : 16;
+    lastStep = now;
+    carry += speed * dt;
+    var n = Math.floor(carry);
+    if (n < 1) { frame = requestAnimationFrame(step); return; }
+    carry -= n;
+    // Do not stop in the middle of a word when the word end is close.
+    var sp = queued.slice(n, n + 8).search(/\s/);
+    if (sp >= 0 && sp + n < queued.length) { n += sp; carry -= sp; }   // borrowed from the next frames
+    text += queued.slice(0, n);
+    queued = queued.slice(n);
+    paint();
+    if (queued) frame = requestAnimationFrame(step); else lastStep = 0;
+  }
+  // Shows everything still held back, at once: before anything else is added to the log.
+  function flushText() {
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    lastStep = 0; carry = 0;
+    if (queued) { text += queued; queued = ''; paint(); }
+  }
+
   function setBusy(b) {
     busy = b;
     $('send').hidden = b;
     $('stop').hidden = !b;
-    if (!b) { current = null; steps = null; text = ''; }
+    if (!b) { flushText(); current = null; steps = null; text = ''; }
   }
   function handle(ev) {
     var stick;
+    if (ev.type !== 'text') flushText();
     switch (ev.type) {
       case 'replay':
         resetLog();
-        ev.events.forEach(handle);
+        instant = true;
+        try { ev.events.forEach(handle); } finally { instant = false; }
         setBusy(ev.busy);
         break;
       case 'reset': resetLog(); setBusy(false); break;
@@ -79,11 +146,11 @@
         break;
       case 'break': current = null; text = ''; break;
       case 'text':
-        if (!current) { current = add(el('div', 'msg claude')); steps = null; }
-        text += ev.text;
-        stick = atBottom();
-        current.innerHTML = render(text);
-        if (stick) log.scrollTop = log.scrollHeight;
+        if (!current) startReply();
+        if (instant || document.hidden) { text += ev.text; paint(); break; }
+        queued += ev.text;
+        arrived();
+        if (!frame) frame = requestAnimationFrame(step);
         break;
       case 'tool':
         if (!steps) { steps = add(el('div', 'steps')); current = null; text = ''; }
@@ -109,7 +176,8 @@
   function resetLog() {
     Array.prototype.slice.call(log.children).forEach(function (c) { if (c.id !== 'empty') c.remove(); });
     $('empty').hidden = false;
-    current = null; steps = null; text = ''; stepEls = {};
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    current = null; steps = null; text = ''; queued = ''; stepEls = {};
   }
 
   // ----- setup: install Claude Code, sign in, and (in the app) check Safari -----

@@ -44,20 +44,30 @@
     sidebar: true,
     api,
     subscribe(handle) {
-      let since = 0, epoch = 0, busy = false, timer = null;
+      // Short polls, often while Claude is working. (Holding a poll open in the app loses replies:
+      // Safari drops some answers when two long native requests overlap, and the job bridge
+      // already holds one.) One poll at a time; events already shown are skipped.
+      let since = 0, epoch = 0, busy = false, timer = null, inFlight = false, again = false;
       const tick = async () => {
         clearTimeout(timer);
         if (paused) return;
+        if (inFlight) { again = true; return; }
+        inFlight = true;
+        let wait;
         try {
           // Never starts the app: if you quit it, it stays quit until you send something.
           const p = await api(`/api/poll?since=${since}&epoch=${epoch}`, undefined, { launch: false });
           if (p.replay) handle({ type: 'replay', events: p.events, busy: p.busy });
-          else p.events.forEach(handle);
+          else p.events.forEach((ev) => { if (ev.seq > since) handle(ev); });
           since = p.last; epoch = p.epoch; busy = p.busy;
+          wait = busy ? 200 : 2500;
         } catch (e) {
           busy = false;
+          wait = 2500;
         }
-        timer = setTimeout(tick, busy ? 400 : 2500);
+        inFlight = false;
+        timer = setTimeout(tick, again ? 0 : wait);
+        again = false;
       };
       kick = tick;
       tick();

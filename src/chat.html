@@ -11,7 +11,7 @@
     --bg: #faf9f5; --text: #141413; --muted: #6b6a63; --line: #1f1e1d26; --field: #ffffff; --soft: #f0eee6;
     --accent: #c96442; --accent-hover: #b5573a; --accent-text: #ffffff; --link: #a8502f; --error: #b53333;
     --shadow: 0 4px 20px #0000000a;
-    --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+    --serif: Charter, "Iowan Old Style", Georgia, serif;
     --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   }
   @media (prefers-color-scheme: dark) {
@@ -46,6 +46,8 @@
   .msg.claude p:last-child { margin-bottom: 0; }
   .msg.claude ul, .msg.claude ol { margin: 0 0 12px; padding-left: 24px; }
   .msg.claude li { margin-bottom: 4px; }
+  .msg.claude .blocks:empty { display: none; }
+  .msg.claude .blocks:has(+ .blocks:empty) > :last-child { margin-bottom: 0; }
   .msg.claude code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); border-radius: 4px; padding: 1px 5px; }
   .msg.claude pre { background: var(--soft); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0 0 12px; }
   .msg.claude pre code { background: none; padding: 0; }
