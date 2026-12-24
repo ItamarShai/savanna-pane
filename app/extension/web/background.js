@@ -151,9 +151,8 @@ const OPS = {
     return { x: w.left, y: w.top, width: w.width, height: w.height };
   },
   async listTabs({ windowId }) {
-    let tabs;
-    try { tabs = await browser.tabs.query({ windowId }); } catch (e) { return null; }
-    if (!tabs.length) { try { await browser.windows.get(windowId); } catch (e) { return null; } }
+    const tabs = await windowTabs(windowId);
+    if (!tabs) return null;
     tabs.sort((a, b) => a.index - b.index);
     const cur = tabs.find((t) => t.active);
     return { current: cur ? cur.index + 1 : 1, tabs: tabs.map((t) => ({ index: t.index + 1, url: t.url || '', title: t.title || '' })) };
@@ -179,9 +178,8 @@ const OPS = {
   // world). Console, network and dialogs come from the page-world hooks (hooks.js). Returns the
   // result as a string, or a { code } the engine turns into the same errors as AppleScript's.
   async run({ windowId, index, source, expectCount = 0 }) {
-    let tabs;
-    try { tabs = await browser.tabs.query({ windowId }); } catch (e) { return { code: 'NOWINDOW' }; }
-    if (!tabs.length) return { code: 'NOWINDOW' };
+    const tabs = await windowTabs(windowId);
+    if (!tabs) return { code: 'NOWINDOW' };
     if ((expectCount > 0 && tabs.length !== expectCount) || index > tabs.length) return { code: 'COUNT' };
     const tab = tabs.find((t) => t.index === index - 1);
     if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
@@ -234,8 +232,31 @@ const OPS = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The tab at a 1-based index in a window.
+// A window's tabs, or null only when the window is really gone. Safari now and then answers a
+// query with nothing (or an error) for a window that is open; one such answer used to make the
+// engine give up its window for good.
+async function windowTabs(windowId) {
+  // tabs.query({ windowId }) can answer with nothing for a window that is open (seen for many
+  // seconds after a tab leaves an error page), so a window's tabs come from the list of all
+  // windows, as allTabs gets them. Only a window missing from that list for 2 s counts as closed.
+  const until = Date.now() + 2000;
+  for (;;) {
+    try {
+      const wins = await browser.windows.getAll({ populate: true, windowTypes: ['normal'] });
+      const w = wins.find((x) => x.id === windowId);
+      if (w && w.tabs && w.tabs.length) return w.tabs;
+    } catch (e) {}
+    try {
+      const tabs = await browser.tabs.query({ windowId });
+      if (tabs.length) return tabs;
+    } catch (e) {}
+    if (Date.now() > until) return null;
+    await sleep(250);
+  }
+}
+
 async function tabAt(windowId, index) {
-  const tabs = await browser.tabs.query({ windowId });
+  const tabs = (await windowTabs(windowId)) || [];
   const tab = tabs.find((t) => t.index === index - 1);
   if (!tab) throw new Error(`There is no tab ${index} in that window.`);
   return tab;

@@ -7,10 +7,12 @@ export class BridgeError extends Error {
 }
 
 export class BridgeHub {
-  constructor({ jobTimeout = 20000, staleAfter = 35000, ackTimeout = 3000, now = () => Date.now() } = {}) {
+  constructor({ jobTimeout = 20000, staleAfter = 35000, ackTimeout = 1000, now = () => Date.now() } = {}) {
     this.jobTimeout = jobTimeout;   // how long a submitted job may wait for the extension
     // A handed-out job must be acknowledged this soon, or it is handed out again: the answer to a
-    // long poll can be lost on its way through Safari, and the job with it.
+    // long poll can be lost on its way through Safari, and the job with it (most often in the first
+    // seconds after the app starts). Acknowledgements normally arrive within 25 ms; the extension
+    // runs a job it is sent twice only once.
     this.ackTimeout = ackTimeout;
     this.acks = new Map();          // id -> timer, for jobs handed out but not yet acknowledged
     this.staleAfter = staleAfter;   // the extension counts as connected if it asked this recently
@@ -69,8 +71,8 @@ export class BridgeHub {
     this.unack(job.id);
     this.acks.set(job.id, setTimeout(() => {
       this.acks.delete(job.id);
-      // Still waiting for its result and never acknowledged: it was lost. Try again, at most 3 times.
-      if (this.pending.has(job.id) && job.tries < 3) this.dispatch(job, true);
+      // Still waiting for its result and never acknowledged: it was lost. Try again, at most 5 times.
+      if (this.pending.has(job.id) && job.tries < 5) this.dispatch(job, true);
     }, this.ackTimeout));
   }
 
