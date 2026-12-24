@@ -39,7 +39,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             out.userInfo = [SFExtensionMessageKey: body]
             context.completeRequest(returningItems: [out], completionHandler: nil)
         }
-        trace("request \(message["action"] as? String ?? "-") \(message["path"] as? String ?? "")")
+        // The panel's frequent checks for chat events would crowd everything else out of the log.
+        let path = message["path"] as? String ?? ""
+        if !path.hasPrefix("/api/poll") { trace("request \(message["action"] as? String ?? "-") \(path)") }
         switch message["action"] as? String {
         case "api":
             Relay.request(message, reply: reply)

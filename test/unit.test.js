@@ -555,7 +555,7 @@ test('javascript_tool runs in the page world on the extension, and falls back wh
     tab: async () => ({ index: 2 }),
     settle: async () => false,
     friendly: (e) => e,
-    page: async () => 'from isolated'
+    page: async (id, fn) => (fn === 'function(){return 1}' ? 1 : 'from isolated')
   };
   const run = (code) => tool.run(s, { action: 'javascript_exec', text: code, tabId: 1 });
   answer = { value: 'page says hi' };
@@ -609,4 +609,32 @@ test('past chats are saved compactly, listed newest first, and removed', async (
   assert.equal(store.remove(a), true);
   assert.equal(store.remove(a), false);
   assert.deepEqual(store.list().map((x) => x.id), [b]);
+});
+
+test('bridge hub resends a job that was never acknowledged, and skips closed polls', async () => {
+  const { BridgeHub } = await import('../src/bridge.js');
+  const hub = new BridgeHub({ jobTimeout: 2000, ackTimeout: 50 });
+  // A poll whose connection closed is not handed the job.
+  const gone = new AbortController();
+  const dead = hub.next({ wait: 1000, signal: gone.signal });
+  gone.abort();
+  assert.equal(await dead, null);
+  const result = hub.submit('ping');
+  // First delivery is "lost": taken, never acknowledged.
+  const first = await hub.next({ wait: 500 });
+  assert.equal(first.op, 'ping');
+  // After the ack timeout it is handed out again; this time it is acknowledged and finished.
+  const second = await hub.next({ wait: 500 });
+  assert.equal(second.id, first.id);
+  assert.equal(hub.ack(second.id), true);
+  hub.complete(second.id, { ok: true, value: 'pong' });
+  assert.equal(await result, 'pong');
+  // An acknowledged job is not resent.
+  const r2 = hub.submit('ping');
+  const j = await hub.next({ wait: 500 });
+  hub.ack(j.id);
+  assert.equal(await hub.next({ wait: 150 }), null);
+  hub.complete(j.id, { ok: true, value: 1 });
+  assert.equal(await r2, 1);
+  hub.close();
 });

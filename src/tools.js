@@ -473,7 +473,11 @@ export const TOOLS = [
       // the page's own world first, so page variables are visible; fall back where its policy forbids.
       let note = '';
       if (s.transport.runInPage) {
-        const t = await s.tab(need(a, 'tabId'));
+        // A step through the runtime first: it refuses if the user pressed Stop on the page's bar,
+        // and shows the bar, as every other tool does.
+        const gate = await s.page(need(a, 'tabId'), 'function(){return 1}');
+        if (gate && gate.__navigated) return [text('The page navigated before the script ran. Try again.')];
+        const t = await s.tab(a.tabId);
         let r;
         try { r = await s.transport.runInPage(s.state.windowId, t.index, `(async function(){\n${body}\n}).call(window)`); }
         catch (e) { throw s.friendly(e); }

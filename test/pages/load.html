@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Load Test</title>
+<script>
+  // Runs while the page is still loading, before any tool could inject a script after load.
+  console.log('logged while loading');
+  fetch('/api/data?during=load').then((r) => r.json()).then((d) => { document.title = 'Load Test: ' + d.value; });
+</script></head>
+<body><p>Load-time logging and fetching.</p></body></html>

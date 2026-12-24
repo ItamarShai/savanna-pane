@@ -372,6 +372,16 @@ export class Session {
     }
     let info = await this.op(tabId, 'info');
     if (info.__navigated) { await this.settle(tabId); info = await this.op(tabId, 'info'); }
+    // The extension asks Safari for the visible page directly: no Screen Recording permission, and
+    // the picture is the page area alone.
+    if (this.transport.captureTab) {
+      if (this.cfg.indicator) {
+        try { await this.op(tabId, 'quiet', { ms: 4000 }); await this.op(tabId, 'painted', { wait: 400 }); } catch {}
+      }
+      const url = await this.transport.captureTab(this.state.windowId);
+      const raw = decodePNG(Buffer.from(String(url).slice(String(url).indexOf(',') + 1), 'base64'));
+      return { raw, view: { x: 0, y: 0, w: raw.width, h: raw.height }, info, zoom: 1, stale: false };
+    }
     // Safari stops painting a window that is completely covered or on another desktop, and its
     // contents go blank. First try to let a corner of the window show in free screen space, which
     // changes neither focus nor window order. Raising the window is opt-in.

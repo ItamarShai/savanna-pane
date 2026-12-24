@@ -169,6 +169,10 @@ const OPS = {
   },
   async closeTab({ windowId, index }) { await browser.tabs.remove((await tabAt(windowId, index)).id); return true; },
   async setURL({ windowId, index, url }) { await browser.tabs.update((await tabAt(windowId, index)).id, { url }); return true; },
+  async capture({ windowId }) {
+    try { return { url: await browser.tabs.captureVisibleTab(windowId, { format: 'png' }) }; }
+    catch (e) { return { detail: String((e && e.message) || e) }; }
+  },
   async showTab({ windowId, index }) { await browser.tabs.update((await tabAt(windowId, index)).id, { active: true }); return true; },
   // Runs source text in the tab's top frame, in this extension's isolated world: it shares the page's
   // DOM, and pages' content security policies do not apply to it (they block eval in the page's own
@@ -183,7 +187,11 @@ const OPS = {
     if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
     if (!(await allowedOn(tab.url))) return { code: 'NOACCESS', host: new URL(tab.url).host };
     let out;
-    try { out = await browser.tabs.executeScript(tab.id, { code: source }); } catch (e) { return { code: 'NOVALUE', detail: String((e && e.message) || e) }; }
+    // A page in the middle of being replaced can leave a script unanswered; give up after 15 s and
+    // let the engine try again, as it does when AppleScript finds no page.
+    try { out = await Promise.race([browser.tabs.executeScript(tab.id, { code: source }), sleep(15000).then(() => 'timeout')]); }
+    catch (e) { return { code: 'NOVALUE', detail: String((e && e.message) || e) }; }
+    if (out === 'timeout') return { code: 'NOVALUE', detail: 'no answer in 15 s' };
     const v = out && out[0];
     if (v === undefined || v === null) return { code: 'NOVALUE' };
     return { value: typeof v === 'string' ? v : JSON.stringify(v) };
@@ -277,27 +285,51 @@ async function runJob(job) {
   try {
     const op = Object.prototype.hasOwnProperty.call(OPS, job.op) ? OPS[job.op] : null;
     if (!op) throw new Error(`The extension does not support "${job.op}" yet.`);
-    result = { ok: true, value: await op(job.args || {}) };
+    // No operation may hold up its caller for long: Safari sometimes leaves a call unanswered.
+    const limit = sleep(25000).then(() => { throw new Error(`Safari did not answer "${job.op}" within 25 seconds.`); });
+    result = { ok: true, value: await Promise.race([op(job.args || {}), limit]) };
   } catch (e) {
     result = { ok: false, error: String((e && e.message) || e) };
   }
-  await api('POST', '/api/bridge/result', { id: job.id, ...result }).catch(() => {});
+  // The result must arrive: a lost one leaves the engine waiting for nothing. Retry, and note
+  // failures so the next poll reports them to the app.
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    try { await api('POST', '/api/bridge/result', { id: job.id, ...result }); return; }
+    catch (e) {
+      noteError(`result of job ${job.id} (${job.op}), try ${attempt}: ${String((e && e.message) || e)}`);
+      await sleep(250 * attempt);
+    }
+  }
 }
 
+// Recent failures talking to the app, sent along with each poll (see status() in src/bridge.js).
+const bridgeErrors = [];
+function noteError(text) {
+  bridgeErrors.push(new Date().toISOString().slice(11, 19) + ' ' + text.slice(0, 200));
+  if (bridgeErrors.length > 8) bridgeErrors.shift();
+}
 let polling = false;
+const seenJobs = new Set();
 async function pollJobs() {
   if (polling) return;
   polling = true;
-  const info = encodeURIComponent(JSON.stringify({ version: browser.runtime.getManifest().version, manifest: browser.runtime.getManifest().manifest_version, ops: Object.keys(OPS) }));
+  const boot = Date.now();
+  const info = () => encodeURIComponent(JSON.stringify({ version: browser.runtime.getManifest().version, manifest: browser.runtime.getManifest().manifest_version, ops: Object.keys(OPS), boot, errors: bridgeErrors }));
   let failures = 0;
   for (;;) {
     try {
-      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${info}`);
+      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${info()}`);
       failures = 0;
-      if (job) runJob(job);   // keep polling while the job runs
+      // A job can come twice if its acknowledgement was slow; run it once.
+      if (job && !seenJobs.has(job.id)) {
+        seenJobs.add(job.id);
+        if (seenJobs.size > 500) seenJobs.delete(seenJobs.values().next().value);
+        api('POST', '/api/bridge/ack', { id: job.id }).catch((e) => noteError(`ack of job ${job.id}: ${String((e && e.message) || e)}`));
+        runJob(job);   // keep polling while the job runs
+      }
     } catch (e) {
       failures++;
-      console.warn('[bridge] poll failed:', String((e && e.message) || e));
+      noteError('poll: ' + String((e && e.message) || e));
       await sleep(Math.min(30000, 1000 * 2 ** Math.min(failures, 5)));
     }
   }

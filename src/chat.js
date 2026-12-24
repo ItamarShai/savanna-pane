@@ -543,13 +543,17 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         const wait = Math.max(0, Math.min(25000, Number(url.searchParams.get('wait')) || 25000));
         let info = null;
         try { info = JSON.parse(url.searchParams.get('info') || 'null'); } catch {}
-        const job = await bridge.next({ wait, info });
+        const gone = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+        const job = await bridge.next({ wait, info, signal: gone.signal });
+        if (gone.signal.aborted) return;
         return json(res, 200, { job });
       }
       if (req.method === 'GET' && url.pathname === '/api/bridge/status') return json(res, 200, bridge.status());
       if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
       const body = await readBody(req);
       if (url.pathname === '/api/bridge/result') return json(res, 200, { ok: bridge.complete(body.id, body) });
+      if (url.pathname === '/api/bridge/ack') return json(res, 200, { ok: bridge.ack(body.id) });
       // Engine processes (the MCP server, the command line) hand a job to the extension and wait.
       if (url.pathname === '/api/bridge/submit') {
         try {

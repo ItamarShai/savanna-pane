@@ -50,7 +50,8 @@ before(async () => {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ value: 'fetched ok' }));
     }
-    const file = url.pathname === '/page2' ? 'page2.html' : url.pathname === '/' ? 'index.html' : null;
+    const pages = { '/': 'index.html', '/page2': 'page2.html', '/frames': 'frames.html', '/frame-inner': 'frame-inner.html', '/load': 'load.html' };
+    const file = pages[url.pathname] || null;
     if (!file) { res.writeHead(404); return res.end('not found'); }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(readFileSync(join(here, 'pages', file)));
@@ -179,6 +180,28 @@ test('console and network capture', { skip }, async () => {
   assert.match(doc.text, /\(document/);
   await good('read_console_messages', { tabId: tab, clear: true });
   assert.match((await good('read_console_messages', { tabId: tab })).text, /No console messages/);
+});
+
+test('same-origin iframes: read, find, click and type inside', { skip }, async () => {
+  await good('navigate', { url: base + '/frames', tabId: tab });
+  await js("new Promise((r) => { const f = document.getElementById('inner'); if (f.contentDocument && f.contentDocument.readyState === 'complete' && f.contentDocument.getElementById('press')) r(); else f.onload = () => r(); })");
+  const page = await good('read_page', { tabId: tab });
+  assert.match(page.text, /Inner button/);
+  await click(await refOf('Inner button'));
+  assert.equal(await js("document.getElementById('inner').contentDocument.getElementById('out').textContent"), 'pressed inside');
+  await click(await refOf('Inner note field'));
+  await good('computer', { action: 'type', text: 'in a frame', tabId: tab });
+  assert.equal(await js("document.getElementById('inner').contentDocument.getElementById('note').value"), 'in a frame');
+  await good('navigate', { url: base + '/', tabId: tab });
+});
+
+// Only the extension sees a page from its first script on (its hooks load at document_start).
+test('logs and requests made while the page loads are captured', { skip: skip || (process.env.SAFARI_APP_TRANSPORT !== 'extension' && 'extension transport only') }, async () => {
+  await good('navigate', { url: base + '/load', tabId: tab });
+  await js("new Promise((r) => { const t = setInterval(() => { if (document.title.includes('fetched')) { clearInterval(t); r(); } }, 50); setTimeout(r, 3000); })");
+  assert.match((await good('read_console_messages', { tabId: tab, pattern: 'while loading' })).text, /\[log\] logged while loading/);
+  assert.match((await good('read_network_requests', { tabId: tab, urlPattern: 'during=load' })).text, /GET 200 .*during=load/);
+  await good('navigate', { url: base + '/', tabId: tab });
 });
 
 test('hover, double click, right click', { skip }, async () => {
@@ -410,7 +433,8 @@ test('several tabs keep their IDs when one closes', { skip }, async () => {
 test('a tab closed behind the server\'s back is noticed', { skip }, async () => {
   const extra = Number((await good('tabs_create_mcp', {})).text.match(/Created tab (\d+)/)[1]);
   await good('navigate', { url: base + '/page2', tabId: extra });
-  execFileSync('/usr/bin/osascript', ['-e', `tell application "Safari" to close tab 1 of window id ${s.state.windowId}`]);
+  // Closed directly through the transport (AppleScript or the extension), not through the tools.
+  await s.transport.closeTab(s.state.windowId, 1);
   assert.equal(await js('document.title', extra), 'Page Two');
   assert.ok((await call('get_page_text', { tabId: tab })).isError);
   tab = extra;
@@ -449,7 +473,7 @@ test('resize_window changes the viewport', { skip }, async () => {
 });
 
 test('site rules block navigation and page access', { skip }, async () => {
-  const guarded = new Session({ env: { SAFARI_APP_BLOCKED_DOMAINS: 'blocked.test', SAFARI_APP_ALLOWED_DOMAINS: '127.0.0.1' } });
+  const guarded = new Session({ env: { ...process.env, SAFARI_APP_BLOCKED_DOMAINS: 'blocked.test', SAFARI_APP_ALLOWED_DOMAINS: '127.0.0.1' } });
   guarded.state = s.state;
   const r1 = await callTool(guarded, 'navigate', { url: 'https://blocked.test/', tabId: tab });
   assert.match(r1.content[0].text, /blocked by SAFARI_APP_BLOCKED_DOMAINS/);
@@ -457,7 +481,7 @@ test('site rules block navigation and page access', { skip }, async () => {
   assert.match(r2.content[0].text, /not in SAFARI_APP_ALLOWED_DOMAINS/);
   const ok = await callTool(guarded, 'get_page_text', { tabId: tab });
   assert.ok(!ok.isError);
-  const strict = new Session({ env: { SAFARI_APP_ALLOWED_DOMAINS: 'example.com' } });
+  const strict = new Session({ env: { ...process.env, SAFARI_APP_ALLOWED_DOMAINS: 'example.com' } });
   strict.state = s.state;
   const r3 = await callTool(strict, 'get_page_text', { tabId: tab });
   assert.ok(r3.isError);

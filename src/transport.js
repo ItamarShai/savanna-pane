@@ -123,6 +123,13 @@ export class ExtensionTransport {
   setURL(windowId, index, url) { return this.job('setURL', { windowId, index, url }); }
   showTab(windowId, index) { return this.job('showTab', { windowId, index }); }
 
+  // The visible part of the window's active tab, as a PNG data URL.
+  async captureTab(windowId) {
+    const r = await this.job('capture', { windowId });
+    if (!r || !r.url) throw new SafariError(`Safari could not capture the page${r && r.detail ? ` (${r.detail})` : ''}.`, 'CAPTURE');
+    return r.url;
+  }
+
   // Extension only: runs source in the page's own world (see runMain in background.js). Resolves to
   // { value } or { error } (the code threw), or { blocked } when the page's security policy forbids
   // it, in which case the caller falls back to run().
