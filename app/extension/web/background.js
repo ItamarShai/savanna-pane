@@ -446,7 +446,10 @@ async function pollJobs() {
   let failures = 0;
   for (;;) {
     try {
-      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${await info()}`, undefined, 30000);
+      // Short polls: Safari sometimes loses the answer to a native request, and this loop then waits
+      // for its time limit before asking again, so a long poll would let jobs stall for half a minute.
+      // The same limit ends a poll that a sleep of the Mac cut off.
+      const { job } = await api('GET', `/api/bridge/next?wait=10000&info=${await info()}`, undefined, 12500);
       failures = 0;
       // A job can come twice if its acknowledgement was slow; run it once.
       if (job && !seenJobs.has(job.id)) {
@@ -456,9 +459,13 @@ async function pollJobs() {
         runJob(job);   // keep polling while the job runs
       }
     } catch (e) {
+      const msg = String((e && e.message) || e);
+      noteError('poll: ' + msg);
+      // A lost answer is not the app being away: ask again at once. When the app is away (quit,
+      // restarting), keep asking every few seconds, so it is reached soon after it comes back.
+      if (/^No answer from the app/.test(msg) && failures === 0) continue;
       failures++;
-      noteError('poll: ' + String((e && e.message) || e));
-      await sleep(Math.min(30000, 1000 * 2 ** Math.min(failures, 5)));
+      await sleep(Math.min(4000, 500 * 2 ** Math.min(failures, 3)));
     }
   }
 }
