@@ -180,7 +180,7 @@ const OPS = {
   // DOM, and pages' content security policies do not apply to it (they block eval in the page's own
   // world). Console, network and dialogs come from the page-world hooks (hooks.js). Returns the
   // result as a string, or a { code } the engine turns into the same errors as AppleScript's.
-  async run({ windowId, index, source, expectCount = 0 }) {
+  async run({ windowId, index, source, expectCount = 0, allFrames = false }) {
     const tabs = await windowTabs(windowId);
     if (!tabs) return { code: 'NOWINDOW' };
     if ((expectCount > 0 && tabs.length !== expectCount) || index > tabs.length) return { code: 'COUNT' };
@@ -190,12 +190,19 @@ const OPS = {
     if (!/^(https?|file):/i.test(tab.url)) return { code: 'NOVALUE' };
     if (!(await canReach(tab))) return { code: 'NOACCESS', host: new URL(tab.url).host };
     let out;
+    // Every frame at once: the answer is the list of each frame's value. A frame from a site this
+    // extension may not touch can leave that call waiting, so after 5 s settle for the top frame.
+    if (allFrames) {
+      const all = await Promise.race([browser.tabs.executeScript(tab.id, { code: source, allFrames: true }).catch(() => null), sleep(5000).then(() => null)]);
+      if (all) return { value: JSON.stringify(all.map((v) => (v === undefined ? null : v))) };
+    }
     // A page in the middle of being replaced can leave a script unanswered; give up after 15 s and
     // let the engine try again, as it does when AppleScript finds no page.
     try { out = await Promise.race([browser.tabs.executeScript(tab.id, { code: source }), sleep(15000).then(() => 'timeout')]); }
     catch (e) { return { code: 'NOVALUE', detail: String((e && e.message) || e) }; }
     if (out === 'timeout') return { code: 'NOVALUE', detail: 'no answer in 15 s' };
     const v = out && out[0];
+    if (allFrames) return { value: JSON.stringify([v === undefined ? null : v]), topOnly: true };
     if (v === undefined || v === null) return { code: 'NOVALUE' };
     return { value: typeof v === 'string' ? v : JSON.stringify(v) };
   },

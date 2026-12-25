@@ -10,6 +10,12 @@ import { decodePNG, encodePNG, resample } from './png.js';
 
 export class ToolError extends Error {}
 
+// The frame key of a ref from a frame of another site (ref_7@k3f2 -> k3f2), or null.
+export function frameOf(ref) {
+  const m = typeof ref === 'string' && ref.match(/^ref_\d+@([a-z0-9]+)$/);
+  return m ? m[1] : null;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const list = (v) => String(v || '').split(',').map((s) => s.trim().toLowerCase().replace(/^\*\./, '')).filter(Boolean);
 const ZOOMS = [0.5, 0.75, 0.85, 1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -220,9 +226,9 @@ export class Session {
   }
 
   // ---------- running code in a page ----------
-  async raw(t, source, expectCount = 0) {
+  async raw(t, source, expectCount = 0, opts) {
     try {
-      return await this.transport.run(this.state.windowId, t.index, source, expectCount);
+      return await this.transport.run(this.state.windowId, t.index, source, expectCount, opts);
     } catch (e) {
       if (e.code === 'NOWINDOW') {
         this.reset();
@@ -270,7 +276,92 @@ export class Session {
   }
 
   op(tabId, name, args = {}, opts) {
-    return this.page(tabId, `function(S){return S.ops.${name}(${JSON.stringify(args)})}`, opts);
+    const fn = `function(S){return S.ops.${name}(${JSON.stringify(args)})}`;
+    if (this.transport.name === 'extension') {
+      this.focusFrame = this.focusFrame || {};
+      // A ref from a frame of another site (ref_7@k3f2) is acted on in that frame, and typing then
+      // goes to that frame too, since that is where the focus now is.
+      const key = frameOf(args.ref || args.refId);
+      if (key) {
+        this.focusFrame[tabId] = key;
+        return this.pageFrames(tabId, fn, { only: key, ...opts }).then((r) => r[0].v);
+      }
+      if ((name === 'type' || name === 'key') && this.focusFrame[tabId]) {
+        const only = this.focusFrame[tabId];
+        return this.pageFrames(tabId, fn, { only, ...opts }).then((r) => r[0].v).catch((e) => {
+          if (!/frame is gone/.test(e.message)) throw e;
+          delete this.focusFrame[tabId];
+          return this.page(tabId, fn, opts);
+        });
+      }
+      if (args.ref || args.coordinate) delete this.focusFrame[tabId];
+    }
+    return this.page(tabId, fn, opts);
+  }
+
+  // Runs an op in the top frame and in every frame of another site. Resolves to
+  // { top, frames: [{ frame, url, v }] }; frames is empty where frames cannot be reached.
+  async opAll(tabId, name, args = {}, opts) {
+    const fn = `function(S){return S.ops.${name}(${JSON.stringify(args)})}`;
+    if (this.transport.name !== 'extension') return { top: await this.page(tabId, fn, opts), frames: [] };
+    const all = await this.pageFrames(tabId, fn, opts);
+    const top = all.find((r) => r.frame === '');
+    if (!top) return { top: await this.page(tabId, fn, opts), frames: [] };
+    if (top.e !== undefined) throw new ToolError(top.e);
+    return { top: top.v, frames: all.filter((r) => r.frame !== '' && r.e === undefined && r.v && !r.v.__navigated) };
+  }
+
+  // Like page(), in every frame at once (only: just the frame with that key). Frames the top frame
+  // can already read (same site) are skipped, since the top frame's walk includes them.
+  async pageFrames(tabId, fnSource, { only = null, timeout = 30000 } = {}) {
+    if (this.state.adopted) await this.sync();
+    let t = await this.tab(tabId);
+    const id = `j${process.pid}_${++this.job}`;
+    const stop = JSON.stringify(JSON.stringify({ e: 'The user pressed Stop on the page. Stop what you are doing now, and tell them what you did so far.' }));
+    const src =
+      `(${RUNTIME_SOURCE})(${t.id}, ${JSON.stringify(this.cfg)});\n` +
+      `(function(){var S=window.__safariApp, top=window===window.top;` +
+      `if(!top){try{if(window.parent.document)return null}catch(e){}}` +
+      (only
+        ? `if(top&&S.stopRequested){S.stopRequested=false;S.badgeDone();return JSON.stringify({f:"",u:location.href,r:${stop}})}` +
+          `if(S.frame!==${JSON.stringify(only)})return null;`
+        : '') +
+      `var r=${this.guardSource()}S.call(${JSON.stringify(id)}, ${fnSource});` +
+      `return JSON.stringify({f:S.frame,u:location.href,r:r})})()`;
+    const runAll = async (source) => {
+      let out;
+      try { out = await this.raw(t, source, 0, { allFrames: true }); }
+      catch (e) {
+        if (e.code === 'NOVALUE') return null;
+        throw this.friendly(e);
+      }
+      let list;
+      try { list = JSON.parse(out); } catch { return []; }
+      return (Array.isArray(list) ? list : []).filter(Boolean).map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter(Boolean);
+    };
+    const first = await runAll(src);
+    if (first === null) return [{ frame: '', url: '', v: { __navigated: true } }];
+    const res = new Map(first.map((x) => [x.f, { frame: x.f, url: x.u, ...parse(x.r) }]));
+    if (only) {
+      const stopped = res.get('');
+      if (stopped && stopped.e !== undefined) throw new ToolError(stopped.e);
+      if (!res.has(only)) throw new ToolError(`The frame that element was in is gone (the page or the frame changed). Call read_page or find again to get fresh references.`);
+    }
+    const deadline = Date.now() + timeout;
+    const poll = `(function(){var S=window.__safariApp;if(!S||!S.poll)return null;var p=S.poll(${JSON.stringify(id)});` +
+      `if(p==='{"gone":1}')return null;return JSON.stringify({f:S.frame,u:location.href,r:p})})()`;
+    while ([...res.values()].some((r) => r.p)) {
+      if (Date.now() > deadline) throw new ToolError(`The page did not finish within ${Math.round(timeout / 1000)} seconds.`);
+      await sleep(50);
+      const got = await runAll(poll);
+      if (got === null) return [{ frame: '', url: '', v: { __navigated: true } }];
+      for (const x of got) if (res.has(x.f)) res.set(x.f, { frame: x.f, url: x.u, ...parse(x.r) });
+      // A frame that was waiting and no longer answers has gone away.
+      for (const [k, r] of res) if (r.p && !got.some((x) => x.f === k)) res.set(k, { frame: k, url: r.url, e: 'gone' });
+    }
+    const list = only ? [res.get(only)] : [...res.values()];
+    if (only && list[0].e !== undefined) throw new ToolError(list[0].e === 'gone' ? 'The frame that element was in is gone (the page or the frame changed). Call read_page or find again to get fresh references.' : list[0].e);
+    return list;
   }
 
   friendly(e) {

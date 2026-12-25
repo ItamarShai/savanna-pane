@@ -146,8 +146,9 @@ export class ExtensionTransport {
     return this.fail(r);
   }
 
-  async run(windowId, index, source, expectCount = 0) {
-    const r = await this.job('run', { windowId, index, source, expectCount }, 50000);
+  // allFrames: run in every frame of the tab; resolves to a JSON list of each frame's value.
+  async run(windowId, index, source, expectCount = 0, { allFrames = false } = {}) {
+    const r = await this.job('run', allFrames ? { windowId, index, source, expectCount, allFrames } : { windowId, index, source, expectCount }, 50000);
     if (r && typeof r.value === 'string') return r.value;
     return this.fail(r);
   }

@@ -10,7 +10,10 @@ export function pageRuntime(tabId, cfg) {
   var S = {
     v: 1, tabId: tabId, cfg: cfg || {}, jobs: {}, ops: {},
     refs: new Map(), refOf: new WeakMap(), nextRef: 1,
-    console: [], net: [], notes: [], hover: null
+    console: [], net: [], notes: [], hover: null,
+    // '' in the top frame. In a frame the top frame's script cannot reach (another site), a short
+    // key that ends this frame's refs (ref_7@k3f2), so the engine can send actions to this frame.
+    frame: window === window.top ? '' : Math.random().toString(36).slice(2, 6)
   };
   try {
     Object.defineProperty(window, '__safariApp', { value: S, configurable: true, enumerable: false, writable: true });
@@ -116,7 +119,8 @@ export function pageRuntime(tabId, cfg) {
     return { host: host, label: label, stop: stop, timer: 0 };
   }
   S.working = function () {
-    if (S.cfg.indicator === false || Date.now() < S.quietUntil) return;
+    // The "working here" bar belongs to the top frame only.
+    if (S.frame || S.cfg.indicator === false || Date.now() < S.quietUntil) return;
     try {
       if (!S.badge) S.badge = buildBadge();
       var b = S.badge;
@@ -316,7 +320,7 @@ export function pageRuntime(tabId, cfg) {
   S.ref = function (el) {
     var r = S.refOf.get(el);
     if (!r) {
-      r = 'ref_' + S.nextRef++;
+      r = 'ref_' + S.nextRef++ + (S.frame ? '@' + S.frame : '');
       S.refOf.set(el, r);
       S.refs.set(r, typeof WeakRef === 'function' ? new WeakRef(el) : { deref: function () { return el; } });
     }

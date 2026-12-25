@@ -282,6 +282,9 @@ function contextText(s) {
 
 const PAGE_TOOLS = new Set(['computer', 'read_page', 'find', 'form_input', 'get_page_text', 'javascript_tool', 'read_console_messages', 'read_network_requests', 'resize_window', 'file_upload', 'upload_image', 'tabs_close_mcp']);
 
+const hostOf = (u) => { try { return new URL(u).host || u; } catch { return u || 'another site'; } };
+const frameHeading = (f) => `--- Frame from ${hostOf(f.url)} (${f.url}); refs in it end in @${f.frame} ---`;
+
 export const TOOLS = [
   {
     name: 'tabs_context_mcp',
@@ -400,9 +403,12 @@ export const TOOLS = [
       required: ['tabId']
     },
     async run(s, a) {
-      const r = await s.op(need(a, 'tabId'), 'readPage', { filter: a.filter, depth: a.depth, refId: a.ref_id, maxChars: a.max_chars });
+      const args = { filter: a.filter, depth: a.depth, refId: a.ref_id, maxChars: a.max_chars };
+      // Reading part of the page by ref: just the frame that ref is in.
+      const { top: r, frames } = a.ref_id ? { top: await s.op(need(a, 'tabId'), 'readPage', args), frames: [] } : await s.opAll(need(a, 'tabId'), 'readPage', args);
       if (r.__navigated) throw new ToolError('The page changed while it was being read. Try again.');
-      const body = r.text || '(no matching elements on this page)';
+      let body = r.text || '(no matching elements on this page)';
+      for (const f of frames) if (f.v.text) body += `\n\n${frameHeading(f)}\n${f.v.text}`;
       return [text(`${body}\n\nViewport: ${r.w}x${r.h}${r.note ? '\n' + r.note : ''}`)];
     }
   },
@@ -416,10 +422,14 @@ export const TOOLS = [
       required: ['query', 'tabId']
     },
     async run(s, a) {
-      const r = await s.op(need(a, 'tabId'), 'find', { query: need(a, 'query') });
+      const { top: r, frames } = await s.opAll(need(a, 'tabId'), 'find', { query: need(a, 'query') });
       if (r.__navigated) throw new ToolError('The page changed during the search. Try again.');
+      // Matches in frames of other sites come after the page's own; their coordinates are inside the
+      // frame, so they are marked, and clicks should use the ref.
+      for (const f of frames) for (const m of f.v.matches || []) r.matches.push({ ...m, frameHost: hostOf(f.url) });
+      if (r.matches.length > 20) { r.matches = r.matches.slice(0, 20); r.more = true; }
       if (!r.matches.length) return [text(`No elements match "${a.query}". Try words that appear on the page, or use read_page with filter "interactive".`)];
-      const lines = r.matches.map((m) => `- ${m.ref}: ${m.role}${m.name ? ` "${m.name}"` : ''}${m.attrs ? ' ' + m.attrs : ''} at (${m.x}, ${m.y})${m.inView ? '' : ' [off screen]'}`);
+      const lines = r.matches.map((m) => `- ${m.ref}: ${m.role}${m.name ? ` "${m.name}"` : ''}${m.attrs ? ' ' + m.attrs : ''}${m.frameHost ? ` in a frame from ${m.frameHost} (use the ref)` : ` at (${m.x}, ${m.y})${m.inView ? '' : ' [off screen]'}`}`);
       return [text(`Found ${r.matches.length} element${r.matches.length === 1 ? '' : 's'}, best match first:\n${lines.join('\n')}${r.more ? '\nMore than 20 elements match; use a more specific query.' : ''}`)];
     }
   },
@@ -448,9 +458,11 @@ export const TOOLS = [
     description: 'Returns the readable text of the page, preferring the main article when there is one. Best for articles and other text-heavy pages.',
     inputSchema: { type: 'object', properties: { tabId: TAB }, required: ['tabId'] },
     async run(s, a) {
-      const r = await s.op(need(a, 'tabId'), 'text');
+      const { top: r, frames } = await s.opAll(need(a, 'tabId'), 'text');
       if (r.__navigated) throw new ToolError('The page changed while it was being read. Try again.');
-      return [text(`Title: ${r.title}\nURL: ${r.url}\nSource element: <${r.source}>\n\n${r.text || '(the page has no text)'}${r.note ? '\n\n' + r.note : ''}`)];
+      let more = '';
+      for (const f of frames) if (f.v.text) more += `\n\n${frameHeading(f)}\n${f.v.text}`;
+      return [text(`Title: ${r.title}\nURL: ${r.url}\nSource element: <${r.source}>\n\n${r.text || '(the page has no text)'}${more}${r.note ? '\n\n' + r.note : ''}`)];
     }
   },
   {

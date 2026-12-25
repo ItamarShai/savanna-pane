@@ -21,7 +21,7 @@ const { Session } = await import('../src/session.js');
 const { callTool } = await import('../src/tools.js');
 
 const skip = process.platform !== 'darwin' ? 'macOS only' : false;
-let server, base, s, tab;
+let server, other, base, s, tab;
 
 const call = async (name, args = {}) => {
   const r = await callTool(s, name, args);
@@ -50,6 +50,11 @@ before(async () => {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ value: 'fetched ok' }));
     }
+    // The frame page, served by a second server on another port: a frame from another site.
+    if (url.pathname === '/xframes') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(`<!doctype html><title>Cross-site frame</title><h1>Outer page</h1><iframe id="inner" title="Other site frame" src="http://127.0.0.1:${other.address().port}/frame-inner" width="500" height="200"></iframe>`);
+    }
     const pages = { '/': 'index.html', '/page2': 'page2.html', '/frames': 'frames.html', '/frame-inner': 'frame-inner.html', '/load': 'load.html' };
     const file = pages[url.pathname] || null;
     if (!file) { res.writeHead(404); return res.end('not found'); }
@@ -57,6 +62,11 @@ before(async () => {
     res.end(readFileSync(join(here, 'pages', file)));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  other = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(readFileSync(join(here, 'pages', 'frame-inner.html')));
+  });
+  await new Promise((r) => other.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
   s = new Session();
 });
@@ -69,6 +79,7 @@ after(async () => {
   } catch {}
   s.dispose();
   server.close();
+  other.close();
   rmSync(out, { recursive: true, force: true });
 });
 
@@ -192,6 +203,30 @@ test('same-origin iframes: read, find, click and type inside', { skip }, async (
   await click(await refOf('Inner note field'));
   await good('computer', { action: 'type', text: 'in a frame', tabId: tab });
   assert.equal(await js("document.getElementById('inner').contentDocument.getElementById('note').value"), 'in a frame');
+  await good('navigate', { url: base + '/', tabId: tab });
+});
+
+test('frames from another site: read, find, click and type inside by ref', { skip: skip || (process.env.SAFARI_APP_TRANSPORT !== 'extension' && 'extension transport only') }, async () => {
+  await good('navigate', { url: base + '/xframes', tabId: tab });
+  // The frame loads after the page: wait until the button inside shows up.
+  let page = '';
+  for (let i = 0; i < 40 && !/Inner button/.test(page); i++) { page = (await good('read_page', { tabId: tab })).text; await new Promise((r) => setTimeout(r, 150)); }
+  assert.match(page, new RegExp(`Frame from 127\\.0\\.0\\.1:${other.address().port}`));
+  assert.match(page, /Inner button.*@|@.*Inner button/s);
+  const found = (await good('find', { query: 'Inner button', tabId: tab })).text;
+  const ref = found.match(/(ref_\d+@[a-z0-9]+)/);
+  assert.ok(ref, `find returned a frame ref: ${found}`);
+  assert.match(found, /in a frame from 127\.0\.0\.1:\d+/);
+  await click(ref[1]);
+  assert.match((await good('get_page_text', { tabId: tab })).text, /pressed inside/);
+  const notes = (await good('find', { query: 'Inner note', tabId: tab })).text;
+  const note = (notes.match(/(ref_\d+@[a-z0-9]+): textbox/) || [])[1];
+  assert.ok(note, `find returned the field inside the frame: ${notes}`);
+  await click(note);
+  await good('computer', { action: 'type', text: 'typed in a frame', tabId: tab });
+  assert.match((await good('read_page', { tabId: tab, filter: 'interactive' })).text, /typed in a frame/);
+  await good('form_input', { ref: note, value: 'set by form_input', tabId: tab });
+  assert.match((await good('read_page', { tabId: tab, filter: 'interactive' })).text, /set by form_input/);
   await good('navigate', { url: base + '/', tabId: tab });
 });
 
