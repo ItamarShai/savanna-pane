@@ -43,6 +43,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== 'object') return;
   // Only this extension's own parts can send these: web pages have no access to runtime messages.
   if (!sender || sender.id !== browser.runtime.id) return;
+  pollJobs();   // the open panel keeps the job loop alive
   if (msg.type === 'panelState' && sender.tab) {
     if (msg.open) panelTabs.add(sender.tab.id); else panelTabs.delete(sender.tab.id);
     return;
@@ -439,12 +440,21 @@ function hello() {
 browser.windows.onFocusChanged.addListener((id) => { if (id !== browser.windows.WINDOW_ID_NONE) { focusedAt = Date.now(); } hello(); });
 browser.windows.onCreated.addListener(hello);
 browser.windows.onRemoved.addListener(hello);
+// The loop can get stuck: Safari sometimes never settles a native request, and after a long session
+// it can stop running this page's timers, so even the time limits do not fire. Each wake checks
+// when the loop last went round; a loop stuck for 20 s is replaced, and exits if it ever resumes.
+let loopGen = 0, lastTurn = 0;
 async function pollJobs() {
-  if (polling) return;
+  if (polling && Date.now() - lastTurn < 20000) return;
+  if (polling) noteError(`poll loop stuck for ${Math.round((Date.now() - lastTurn) / 1000)} s: restarted`);
   polling = true;
+  const gen = ++loopGen;
+  lastTurn = Date.now();
   const info = async () => encodeURIComponent(JSON.stringify(await whoAmI()));
   let failures = 0;
   for (;;) {
+    if (gen !== loopGen) return;
+    lastTurn = Date.now();
     try {
       // Short polls: Safari sometimes loses the answer to a native request, and this loop then waits
       // for its time limit before asking again, so a long poll would let jobs stall for half a minute.
@@ -476,4 +486,5 @@ browser.runtime.onInstalled.addListener(pollJobs);
 browser.tabs.onActivated.addListener(() => pollJobs());
 browser.tabs.onUpdated.addListener(() => pollJobs());
 browser.windows.onFocusChanged.addListener(() => pollJobs());
+setInterval(() => pollJobs(), 15000);
 pollJobs();
