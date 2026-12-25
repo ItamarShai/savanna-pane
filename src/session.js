@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, unlinkSy
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { RUNTIME_SOURCE } from './runtime.js';
-import { createTransport } from './transport.js';
+import { createTransport, noAccessMessage } from './transport.js';
 import { SAFARI_APP } from './brand.js';
 import { run, scratchDir, SafariError } from './osa.js';
 import { decodePNG, encodePNG, resample } from './png.js';
@@ -283,7 +283,7 @@ export class Session {
   async settle(tabId, { maxMs = 8000, firstWait = 90, allowBlank = false } = {}) {
     await sleep(firstWait);
     const deadline = Date.now() + maxMs;
-    let navigated = false, noScriptSince = 0;
+    let navigated = false, noScriptSince = 0, hiddenSince = 0;
     for (;;) {
       let t;
       try { t = await this.tab(tabId); } catch { return navigated; }
@@ -297,8 +297,13 @@ export class Session {
           `return document.readyState+"|"+had+"|"+location.href})()`);
       } catch (e) {
         if (e instanceof ToolError) return navigated;
-        // Not allowed on this site: waiting longer will not change that.
-        if (e.code === 'NOACCESS') return true;
+        // Not allowed on this site: waiting longer will not change that. (A hidden address gets 2 s
+        // to appear first, in case the page was just being replaced.)
+        if (e.code === 'NOACCESS' && !e.hidden) return true;
+        if (e.code === 'NOACCESS') {
+          hiddenSince = hiddenSince || Date.now();
+          if (Date.now() - hiddenSince > 2000) return true;
+        }
         // On the extension a loading page makes a script wait, not fail; a page that keeps failing
         // at once for 4 s cannot run scripts at all (an error page, a PDF, a download).
         if (e.code === 'NOVALUE' && this.transport.name === 'extension') {
@@ -351,7 +356,14 @@ export class Session {
       await this.transport.setURL(this.state.windowId, again.index, url);
     }
     await this.settle(tabId, { maxMs: 30000, firstWait: sameDoc ? 200 : 40, allowBlank: /^about:/i.test(url) });
-    return this.infoOrTab(tabId);
+    const r = await this.infoOrTab(tabId);
+    // A web page whose address Safari hides is on a site the extension is not allowed on: name it.
+    if (r.noAccess && !r.url && /^https?:/i.test(url)) {
+      let host = '';
+      try { host = new URL(url).host; } catch {}
+      return { ...r, url, noAccess: noAccessMessage(host) };
+    }
+    return r;
   }
 
   // Page info, falling back to what Safari reports for tabs that cannot run scripts (error pages, PDFs).

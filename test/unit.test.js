@@ -709,3 +709,27 @@ test('bridge hub sends each job to the extension copy (Safari profile) that can 
   assert.equal(hub.status().instances.length, 2);
   hub.close();
 });
+
+test('a site whose address Safari hides is reported as not allowed, by name', async () => {
+  const { Session } = await import('../src/session.js');
+  const { ExtensionTransport } = await import('../src/transport.js');
+  const { callTool } = await import('../src/tools.js');
+  const ext = new ExtensionTransport({ env: {} });
+  let url = 'https://ok.test/';
+  const fake = {
+    name: 'extension',
+    listTabs: async () => ({ current: 1, tabs: [{ index: 1, url: url.includes('hidden.test') ? '' : url, title: '' }] }),
+    setURL: async (w, i, u) => { url = u; },
+    run: async () => { if (url.includes('hidden.test')) ext.fail({ code: 'HIDDEN' }); return 'complete|1|' + url; }
+  };
+  const s = new Session({ transport: fake });
+  s.state.windowId = 3;
+  s.state.tabs = [{ id: 1, index: 1, url, title: 'T' }];
+  const t0 = Date.now();
+  const nav = (await callTool(s, 'navigate', { url: 'https://hidden.test/', tabId: 1 })).content.map((c) => c.text || '').join(' ');
+  assert.ok(Date.now() - t0 < 5000, `answered within the grace period (${Date.now() - t0} ms)`);
+  assert.match(nav, /not allowed on hidden\.test/);
+  const other = await callTool(s, 'get_page_text', { tabId: 1 });
+  assert.ok(other.isError);
+  assert.match(other.content[0].text, /empty start page, or a website .* not allowed on yet/);
+});

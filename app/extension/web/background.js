@@ -185,7 +185,9 @@ const OPS = {
     if (!tabs) return { code: 'NOWINDOW' };
     if ((expectCount > 0 && tabs.length !== expectCount) || index > tabs.length) return { code: 'COUNT' };
     const tab = tabs.find((t) => t.index === index - 1);
-    if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
+    // Safari hides the address and title of a page on a site this extension is not allowed on.
+    if (!tab.url) return { code: tab.status === 'loading' ? 'NOVALUE' : 'HIDDEN' };
+    if (!/^(https?|file):/i.test(tab.url)) return { code: 'NOVALUE' };
     if (!(await canReach(tab))) return { code: 'NOACCESS', host: new URL(tab.url).host };
     let out;
     // A page in the middle of being replaced can leave a script unanswered; give up after 15 s and
@@ -204,7 +206,9 @@ const OPS = {
   // page's content security policy forbids eval (the engine then runs it in the isolated world).
   async runMain({ windowId, index, source }) {
     const tab = await tabAt(windowId, index);
-    if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
+    // Safari hides the address and title of a page on a site this extension is not allowed on.
+    if (!tab.url) return { code: tab.status === 'loading' ? 'NOVALUE' : 'HIDDEN' };
+    if (!/^(https?|file):/i.test(tab.url)) return { code: 'NOVALUE' };
     if (!(await canReach(tab))) return { code: 'NOACCESS', host: new URL(tab.url).host };
     const [r] = await browser.scripting.executeScript({
       target: { tabId: tab.id }, world: 'MAIN', args: [source],

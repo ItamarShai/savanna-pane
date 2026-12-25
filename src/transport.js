@@ -62,6 +62,13 @@ export function findServerFile(env = process.env, home = homedir()) {
 // extension's, not AppleScript's, so the two transports' ids must not be mixed. Page scripts run in
 // the extension's isolated world (see run in app/extension/web/background.js), so Session tells the
 // runtime to take console, network and dialog records from the page-world hooks (src/page-hooks.js).
+const ALLOW_STEPS = `in Safari, click the ${SAFARI_APP.name} button in the toolbar on that page, or open Safari Settings > Websites > ${SAFARI_APP.name} and set the site to Allow.`;
+
+// What to tell Claude when the extension may not touch a site.
+export function noAccessMessage(host) {
+  return `${SAFARI_APP.name} is not allowed on ${host || 'this site'} yet. Ask the user to allow it: ${ALLOW_STEPS}`;
+}
+
 export class ExtensionTransport {
   constructor({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
     this.env = env;
@@ -150,11 +157,13 @@ export class ExtensionTransport {
     const code = (r && r.code) || 'NOVALUE';
     if (code === 'NOWINDOW') throw new SafariError('The Safari automation window was closed.', 'NOWINDOW');
     if (code === 'COUNT') throw new SafariError('The tab list changed.', 'COUNT');
-    if (code === 'NOACCESS') {
-      throw new SafariError(
-        `${SAFARI_APP.name} is not allowed on ${r.host || 'this site'} yet. Ask the user to allow it: in Safari, click the ${SAFARI_APP.name} button in the toolbar on that page, or open Safari Settings > Websites > ${SAFARI_APP.name} and set the site to Allow.`,
-        'NOACCESS'
-      );
+    if (code === 'NOACCESS') throw new SafariError(noAccessMessage(r.host), 'NOACCESS');
+    if (code === 'HIDDEN') {
+      const e = new SafariError(
+        `${SAFARI_APP.name} cannot see this tab's address: it is an empty start page, or a website ${SAFARI_APP.name} is not allowed on yet. ` +
+        `If it is a website, ask the user to allow it: ${ALLOW_STEPS}`, 'NOACCESS');
+      e.hidden = true;
+      throw e;
     }
     throw new SafariError(
       'This tab cannot run scripts right now (an empty start page, a PDF, an error page, or a page still loading). Navigate it to a web page first.',
