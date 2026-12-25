@@ -173,10 +173,20 @@ export class ExtensionTransport {
   }
 }
 
-// The transport for this process, chosen with SAFARI_APP_TRANSPORT (default: applescript).
-export function createTransport(env = process.env) {
-  const want = String(env.SAFARI_APP_TRANSPORT || 'applescript').toLowerCase();
+// The transport for this process, chosen with SAFARI_APP_TRANSPORT: "extension", "applescript",
+// or "auto" (the default): the extension when the app has written its server details, so Safari's
+// "Allow JavaScript from Apple Events" setting is not needed, and AppleScript otherwise.
+export function createTransport(env = process.env, home = homedir()) {
+  let want = String(env.SAFARI_APP_TRANSPORT || 'auto').toLowerCase();
+  if (want === 'auto') want = appRunning(env, home) ? 'extension' : 'applescript';
   if (want === 'applescript') return new AppleScriptTransport();
   if (want === 'extension') return new ExtensionTransport({ env });
-  throw new Error(`Unknown SAFARI_APP_TRANSPORT "${env.SAFARI_APP_TRANSPORT}". Use "applescript" or "extension".`);
+  throw new Error(`Unknown SAFARI_APP_TRANSPORT "${env.SAFARI_APP_TRANSPORT}". Use "auto", "extension" or "applescript".`);
+}
+
+// Whether the app's server details are there and complete (the app writes them when it starts).
+function appRunning(env, home) {
+  const file = findServerFile(env, home);
+  if (!file) return false;
+  try { const j = JSON.parse(readFileSync(file, 'utf8')); return Boolean(j.port && j.token); } catch { return false; }
 }

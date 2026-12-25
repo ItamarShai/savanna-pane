@@ -29,8 +29,11 @@ works with a Claude subscription through Claude Code, and with any other MCP cli
 
 ## Setup
 
-1. **Let scripts run JavaScript in Safari.** Open Safari, then Settings, Advanced, and tick "Show
-   features for web developers". Then Settings, Developer, and tick "Allow JavaScript from Apple Events".
+1. **Turn on the Safari extension.** Open the Savanna Pane app once, then in Safari open Settings,
+   Extensions, and tick Savanna Pane. While the app is running, every tool goes through the
+   extension. (Without the app, the tools fall back to AppleScript, which needs Safari's Settings,
+   Developer, "Allow JavaScript from Apple Events". Set `SAFARI_APP_TRANSPORT` to `extension` or
+   `applescript` to choose one.)
 
 2. **Get the code and the command:**
 

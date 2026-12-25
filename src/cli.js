@@ -1,6 +1,7 @@
 // Command line front end. Every tool is a subcommand; state lives in a named session on disk.
 import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Session } from './session.js';
@@ -162,9 +163,13 @@ async function doctor() {
   try { version = await createTransport().version(); } catch (e) { line(false, 'Talk to Safari', e.message); return 1; }
   line(true, `Talk to Safari ${version}`);
   const s = new Session({ name: 'doctor' });
+  // The extension cannot script a blank tab, so the checks run on a small page served here.
+  const page = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(`<!doctype html><title>${SAFARI_APP.name} check</title><h1>Check</h1>`); });
+  await new Promise((r) => page.listen(0, '127.0.0.1', r));
   try {
     await s.ensureGroup(true);
     const tabId = s.state.tabs[0].id;
+    await s.navigate(tabId, `http://127.0.0.1:${page.address().port}/`);
     try {
       const r = await s.page(tabId, 'function(){return 1+1}');
       line(r === 2, 'Run JavaScript in a page');
@@ -180,6 +185,8 @@ async function doctor() {
     try { await s.closeTab(tabId); } catch {}
   } catch (e) {
     line(false, 'Open a Safari window', e.message);
+  } finally {
+    page.close();
   }
   const claude = spawnSync('claude', ['--version'], { encoding: 'utf8' });
   if (claude.status === 0) console.log(`ok    Claude Code ${claude.stdout.trim()}`);

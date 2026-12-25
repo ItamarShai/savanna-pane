@@ -169,7 +169,7 @@ test('cli argument parsing follows the tool schema', () => {
 test('Session uses the transport it is given', async () => {
   const { createTransport, AppleScriptTransport } = await import('../src/transport.js');
   const { Session } = await import('../src/session.js');
-  assert.ok(createTransport({}) instanceof AppleScriptTransport);
+  assert.ok(createTransport({ SAFARI_APP_TRANSPORT: "applescript" }) instanceof AppleScriptTransport);
   assert.throws(() => createTransport({ SAFARI_APP_TRANSPORT: 'nope' }), /Unknown SAFARI_APP_TRANSPORT/);
   const calls = [];
   const fake = new Proxy({ name: 'fake' }, {
@@ -732,4 +732,19 @@ test('a site whose address Safari hides is reported as not allowed, by name', as
   const other = await callTool(s, 'get_page_text', { tabId: 1 });
   assert.ok(other.isError);
   assert.match(other.content[0].text, /empty start page, or a website .* not allowed on yet/);
+});
+
+test('transport: auto picks the extension when the app is running, AppleScript otherwise', async () => {
+  const { createTransport } = await import('../src/transport.js');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'auto-'));
+  assert.equal(createTransport({}, home).name, 'applescript');
+  const file = join(home, 'server.json');
+  writeFileSync(file, JSON.stringify({ port: 1, token: 't' }));
+  assert.equal(createTransport({ SAFARI_APP_SERVER_FILE: file }, home).name, 'extension');
+  assert.equal(createTransport({ SAFARI_APP_SERVER_FILE: file, SAFARI_APP_TRANSPORT: 'applescript' }, home).name, 'applescript');
+  writeFileSync(file, '{}');
+  assert.equal(createTransport({ SAFARI_APP_SERVER_FILE: file }, home).name, 'applescript');
 });
