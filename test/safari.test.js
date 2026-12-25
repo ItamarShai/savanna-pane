@@ -55,6 +55,10 @@ before(async () => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(`<!doctype html><title>Cross-site frame</title><h1>Outer page</h1><iframe id="inner" title="Other site frame" src="http://127.0.0.1:${other.address().port}/frame-inner" width="500" height="200"></iframe>`);
     }
+    if (url.pathname === '/statuses') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end('<!doctype html><title>Statuses</title><img src="/missing.png" alt="missing"><p>Loaded</p>');
+    }
     const pages = { '/': 'index.html', '/page2': 'page2.html', '/frames': 'frames.html', '/frame-inner': 'frame-inner.html', '/load': 'load.html' };
     const file = pages[url.pathname] || null;
     if (!file) { res.writeHead(404); return res.end('not found'); }
@@ -227,6 +231,15 @@ test('frames from another site: read, find, click and type inside by ref', { ski
   assert.match((await good('read_page', { tabId: tab, filter: 'interactive' })).text, /typed in a frame/);
   await good('form_input', { ref: note, value: 'set by form_input', tabId: tab });
   assert.match((await good('read_page', { tabId: tab, filter: 'interactive' })).text, /set by form_input/);
+  await good('navigate', { url: base + '/', tabId: tab });
+});
+
+test('network requests made while the page loaded have status codes', { skip: skip || (process.env.SAFARI_APP_TRANSPORT !== 'extension' && 'extension transport only') }, async () => {
+  await good('navigate', { url: base + '/', tabId: tab });
+  await good('navigate', { url: base + '/statuses', tabId: tab });
+  const r = (await good('read_network_requests', { tabId: tab })).text;
+  assert.match(r, /GET 200 \S+\/statuses/, r);
+  assert.match(r, /GET 404 \S+\/missing\.png/, r);
   await good('navigate', { url: base + '/', tabId: tab });
 });
 

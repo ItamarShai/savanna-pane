@@ -56,6 +56,30 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 // The app cannot reliably message the extension, so the extension keeps asking it for work. Each
 // request waits up to 25 seconds in the app for a job; results go back the same way. Polling never
 // starts the app (launch: false): if it is not running, the loop backs off and tries again.
+// Status codes of every request each tab makes, kept from the moment its page starts loading, for
+// read_network_requests. Keyed by tab id; a tab's list starts over when its top page changes.
+// Safari reports nothing for a new tab's first page (loaded over about:blank), only what follows.
+const netLog = new Map();
+if (browser.webRequest) {
+  const MAX = 500;
+  const note = (d, rec) => {
+    if (d.tabId < 0) return;
+    let list = netLog.get(d.tabId);
+    if (!list) netLog.set(d.tabId, (list = []));
+    list.push(rec);
+    if (list.length > MAX) list.splice(0, list.length - MAX);
+  };
+  const filter = { urls: ['<all_urls>'] };
+  try {
+    // Safari calls a frame's own page main_frame too, so only the top frame (frameId 0) starts over.
+    const top = (d) => d.type === 'main_frame' && (d.frameId === 0 || d.frameId === undefined);
+    browser.webRequest.onBeforeRequest.addListener((d) => { if (top(d)) netLog.set(d.tabId, []); }, filter);
+    browser.webRequest.onCompleted.addListener((d) => note(d, { url: d.url, method: d.method, status: d.statusCode, type: d.type, frameId: d.frameId }), filter);
+    browser.webRequest.onErrorOccurred.addListener((d) => note(d, { url: d.url, method: d.method, error: d.error || 'failed', type: d.type, frameId: d.frameId }), filter);
+  } catch (e) { setTimeout(() => noteError('webRequest: ' + e), 0); }
+  browser.tabs.onRemoved.addListener((id) => netLog.delete(id));
+}
+
 const OPS = {
   // Opens a tab. Returns the extension's ids for it, and its 0-based index in its window.
   async newTab({ url, active, windowId }) {
@@ -240,6 +264,17 @@ const OPS = {
       }
     });
     return (r && r.result) || { code: 'NOVALUE' };
+  },
+  // The requests a tab has made since its page started loading, with their status codes (see
+  // netLog above). The page's own records have no status for requests made before its script ran.
+  async netLog({ windowId, index, clear = false }) {
+    const tabs = await windowTabs(windowId);
+    if (!tabs) return { code: 'NOWINDOW' };
+    const tab = tabs.find((t) => t.index === index - 1);
+    if (!tab) return { code: 'COUNT' };
+    const list = netLog.get(tab.id) || [];
+    if (clear) netLog.set(tab.id, []);
+    return { requests: list, watching: Boolean(browser.webRequest) };
   },
   async ping() { const m = browser.runtime.getManifest(); return { pong: true, version: m.version, manifest: m.manifest_version }; }
 };

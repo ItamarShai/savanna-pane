@@ -1346,6 +1346,24 @@ export function pageRuntime(tabId, cfg) {
         rows.push({ url: e.name, method: 'GET', type: kind === 'xmlhttprequest' ? 'xhr' : kind, status: e.responseStatus || '', dur: Math.round(e.duration), size: e.transferSize || undefined, t: e.startTime, assumed: kind !== 'document' });
       });
     } catch (e) {}
+    // The extension's record of the tab's requests (from the start of the load) supplies the status
+    // codes the page itself could not see, and requests that failed outright.
+    if (a.log && a.log.length) {
+      var byKey = {};
+      a.log.forEach(function (q) { var k = q.method + ' ' + q.url; (byKey[k] = byKey[k] || []).push(q); });
+      rows.forEach(function (r) {
+        if (r.status !== '' && r.status !== 'pending') return;
+        var list = byKey[r.method + ' ' + r.url];
+        var q = list && list.shift();
+        if (!q) return;
+        r.status = q.error ? 'failed' : q.status;
+        if (q.error) r.error = q.error;
+        delete r.assumed;
+      });
+      Object.keys(byKey).forEach(function (k) {
+        byKey[k].forEach(function (q) { if (q.error) rows.push({ url: q.url, method: q.method, type: q.type === 'main_frame' ? 'document' : q.type, status: 'failed', error: q.error, t: Infinity }); });
+      });
+    }
     rows.sort(function (x, y) { return (x.t || 0) - (y.t || 0); });
     rows.forEach(function (r) { r.url = redact(r.url); delete r.t; });
     if (a.urlPattern) rows = rows.filter(function (r) { return r.url.indexOf(a.urlPattern) >= 0; });

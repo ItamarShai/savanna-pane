@@ -535,7 +535,7 @@ export const TOOLS = [
   {
     name: 'read_network_requests',
     description:
-      'Lists the network requests the current page has made: the document, scripts, images, stylesheets, fetch and XHR calls. fetch and XHR calls made after capture began include the method and status; other entries come from the browser\'s resource timing log and show GET. Sensitive query values are shown as REDACTED. The list resets when the page navigates.',
+      'Lists the network requests the current page has made: the document, scripts, images, stylesheets, fetch and XHR calls. Each entry has its status code, including requests made while the page loaded, and requests that failed are listed as failed (through the AppleScript transport, only fetch and XHR calls made after capture began have a status). Sensitive query values are shown as REDACTED. The list resets when the page navigates.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -547,14 +547,15 @@ export const TOOLS = [
       required: ['tabId']
     },
     async run(s, a) {
-      const r = await s.op(need(a, 'tabId'), 'netRead', { urlPattern: a.urlPattern, clear: a.clear, limit: a.limit });
+      const log = await s.netLog(need(a, 'tabId'), a.clear);
+      const r = await s.op(need(a, 'tabId'), 'netRead', { urlPattern: a.urlPattern, clear: a.clear, limit: a.limit, log });
       if (r.__navigated) throw new ToolError('The page changed while reading. Try again.');
       if (!r.requests.length) return [text(`No network requests${a.urlPattern ? ` match "${a.urlPattern}"` : ''}.`)];
       const lines = r.requests.map((q) => {
         const bits = [q.type];
         if (q.dur !== undefined) bits.push(`${q.dur} ms`);
         if (q.size) bits.push(`${q.size} B`);
-        return `${q.method} ${q.status === '' ? '-' : q.status} ${q.url} (${bits.join(', ')})`;
+        return `${q.method} ${q.status === '' ? '-' : q.status} ${q.url} (${bits.join(', ')}${q.error ? ', ' + q.error : ''})`;
       });
       const head = r.total > r.requests.length ? `Showing the last ${r.requests.length} of ${r.total} requests.\n` : '';
       return [text(head + lines.join('\n'))];

@@ -299,6 +299,16 @@ export class Session {
     return this.page(tabId, fn, opts);
   }
 
+  // The extension's record of a tab's requests with status codes; [] where there is none.
+  async netLog(tabId, clear = false) {
+    if (!this.transport.netLog) return [];
+    try {
+      if (this.state.adopted) await this.sync();
+      const t = await this.tab(tabId);
+      return await this.transport.netLog(this.state.windowId, t.index, clear);
+    } catch { return []; }
+  }
+
   // Runs an op in the top frame and in every frame of another site. Resolves to
   // { top, frames: [{ frame, url, v }] }; frames is empty where frames cannot be reached.
   async opAll(tabId, name, args = {}, opts) {

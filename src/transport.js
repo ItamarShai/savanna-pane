@@ -129,6 +129,11 @@ export class ExtensionTransport {
   closeTab(windowId, index) { return this.job('closeTab', { windowId, index }); }
   setURL(windowId, index, url) { return this.job('setURL', { windowId, index, url }); }
   showTab(windowId, index) { return this.job('showTab', { windowId, index }); }
+  // The tab's requests with status codes, recorded by the extension from the start of the load.
+  async netLog(windowId, index, clear = false) {
+    const r = await this.job('netLog', { windowId, index, clear });
+    return r && Array.isArray(r.requests) ? r.requests : this.fail(r);
+  }
 
   // The visible part of the window's active tab, as a PNG data URL.
   async captureTab(windowId) {
