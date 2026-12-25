@@ -1,6 +1,11 @@
 // The bridge hub: jobs for the Safari extension. Safari lets the extension call the app, but the app
 // cannot reliably call the extension, so the extension long-polls for work (next) and posts what
 // happened (complete). Engine code submits a job and waits for its result.
+//
+// Safari runs one copy of the extension per Safari profile, each seeing only its own profile's
+// windows, and every copy polls. Each says who it is (instance), which windows it has and when its
+// profile last had focus. A job about a window goes to the copy that has it; any other job goes to
+// the copy whose profile was focused last.
 
 export class BridgeError extends Error {
   constructor(message, code) { super(message); this.code = code; }
@@ -24,12 +29,45 @@ export class BridgeHub {
     this.lastSeen = 0;
     this.recent = [];               // the last 50 jobs' timelines, for diagnosing stalls (status())
     this.info = null;               // what the extension said about itself on its last poll
+    this.instances = new Map();     // instance -> { lastSeen, windows: Set, focusedAt, info }
+  }
+
+  // Records what a copy of the extension said about itself.
+  hello(info) {
+    if (!info || typeof info !== 'object') return;
+    this.info = info;
+    const id = String(info.instance || 'default');
+    const rec = this.instances.get(id) || { windows: new Set(), focusedAt: 0 };
+    rec.lastSeen = this.now();
+    if (Array.isArray(info.windows)) rec.windows = new Set(info.windows.map(Number));
+    rec.focusedAt = Math.max(rec.focusedAt || 0, Number(info.focusedAt) || 0);
+    rec.info = info;
+    this.instances.set(id, rec);
+    return id;
+  }
+
+  live() {
+    return [...this.instances.entries()].filter(([, r]) => this.now() - r.lastSeen < this.staleAfter);
+  }
+
+  // Which copy should do this job: null means any.
+  targetFor(job) {
+    const live = this.live();
+    if (live.length < 2) return null;
+    const w = job.args && job.args.windowId;
+    if (w !== undefined && w !== null) {
+      const owner = live.find(([, r]) => r.windows.has(Number(w)));
+      if (owner) return owner[0];
+    }
+    live.sort(([, a], [, b]) => (b.focusedAt - a.focusedAt) || (b.windows.size - a.windows.size));
+    return live[0][0];
   }
 
   get connected() { return this.lastSeen > 0 && this.now() - this.lastSeen < this.staleAfter; }
 
   status() {
-    return { connected: this.connected, lastSeen: this.lastSeen || null, queued: this.queue.length, pending: this.pending.size, waiting: this.waiters.length, extension: this.info, recent: this.recent };
+    const instances = this.live().map(([id, r]) => ({ id, windows: [...r.windows], focusedAt: r.focusedAt || null, version: r.info && r.info.version }));
+    return { connected: this.connected, lastSeen: this.lastSeen || null, queued: this.queue.length, pending: this.pending.size, waiting: this.waiters.length, extension: this.info, instances, recent: this.recent };
   }
 
   // Engine side: queue a job and wait for the extension's answer.
@@ -52,20 +90,22 @@ export class BridgeHub {
             : 'The Safari extension is not connected. Turn it on in Safari Settings > Extensions, and keep Safari open.',
           this.connected ? 'TIMEOUT' : 'NOT_CONNECTED'));
       }, timeout);
-      this.pending.set(job.id, { resolve, reject, timer });
+      this.pending.set(job.id, { resolve, reject, timer, job });
       this.dispatch(job);
     });
   }
 
   // Hands a job to a waiting poll, or queues it.
   dispatch(job, front = false) {
-    const waiter = this.waiters.shift();
-    if (waiter) { this.handedOut(job); waiter(job); }
+    job.target = this.targetFor(job);
+    const i = this.waiters.findIndex((w) => !job.target || w.instance === job.target);
+    if (i >= 0) { const [w] = this.waiters.splice(i, 1); this.handedOut(job, w.instance); w.give(job); }
     else if (front) this.queue.unshift(job);
     else this.queue.push(job);
   }
 
-  handedOut(job) {
+  handedOut(job, instance) {
+    job.takenBy = instance;
     job.tries = (job.tries || 0) + 1;
     if (job.trace) job.trace.handed.push(this.now() - job.trace.at);
     this.unack(job.id);
@@ -94,16 +134,19 @@ export class BridgeHub {
   // signal: aborted when the poll's connection closes, so no job is handed to a poll nobody hears.
   next({ wait = 25000, info = null, signal } = {}) {
     this.lastSeen = this.now();
-    if (info) this.info = info;
-    const job = this.queue.shift();
-    if (job) { this.handedOut(job); return Promise.resolve(job); }
+    const instance = info ? this.hello(info) : 'default';
+    // Jobs may have been queued for a copy that had not said who it was yet: route them again.
+    for (const j of this.queue) j.target = this.targetFor(j);
+    const qi = this.queue.findIndex((j) => !j.target || j.target === instance);
+    if (qi >= 0) { const [job] = this.queue.splice(qi, 1); this.handedOut(job, instance); return Promise.resolve(job); }
     return new Promise((resolve) => {
       let done = false;
       const give = (j) => { if (!done) { done = true; clearTimeout(timer); resolve(j); } };
-      const drop = () => { this.waiters = this.waiters.filter((w) => w !== give); give(null); };
+      const entry = { instance, give };
+      const drop = () => { this.waiters = this.waiters.filter((w) => w !== entry); give(null); };
       const timer = setTimeout(() => { this.lastSeen = this.now(); drop(); }, wait);
       if (signal) { if (signal.aborted) return drop(); signal.addEventListener('abort', drop, { once: true }); }
-      this.waiters.push(give);
+      this.waiters.push(entry);
     });
   }
 
@@ -115,6 +158,12 @@ export class BridgeHub {
     const tr = this.recent.find((r) => r.id === Number(id));
     if (tr && tr.done === null) { tr.done = this.now() - tr.at; tr.ok = ok ? 'ok' : 'error'; }
     if (!p) return false;   // timed out already, or unknown
+    // A new window belongs to the copy that opened it, before that copy's next report says so.
+    const made = value && typeof value === 'object' ? value.windowId : value;
+    if (ok && p.job && p.job.op === 'newWindow' && p.job.takenBy && typeof made === 'number') {
+      const rec = this.instances.get(p.job.takenBy);
+      if (rec) rec.windows.add(made);
+    }
     this.pending.delete(Number(id));
     clearTimeout(p.timer);
     if (ok) p.resolve(value === undefined ? null : value);
@@ -128,7 +177,7 @@ export class BridgeHub {
     for (const [, p] of this.pending) { clearTimeout(p.timer); p.reject(new BridgeError('The app is closing.', 'CLOSED')); }
     this.pending.clear();
     this.queue = [];
-    for (const w of this.waiters) w(null);
+    for (const w of this.waiters) w.give(null);
     this.waiters = [];
   }
 }

@@ -554,6 +554,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
       const body = await readBody(req);
       if (url.pathname === '/api/bridge/result') return json(res, 200, { ok: bridge.complete(body.id, body) });
       if (url.pathname === '/api/bridge/ack') return json(res, 200, { ok: bridge.ack(body.id) });
+      if (url.pathname === '/api/bridge/hello') { bridge.lastSeen = Date.now(); bridge.hello(body); return json(res, 200, { ok: true }); }
       // Engine processes (the MCP server, the command line) hand a job to the extension and wait.
       if (url.pathname === '/api/bridge/submit') {
         try {

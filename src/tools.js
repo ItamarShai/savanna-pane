@@ -345,7 +345,8 @@ export const TOOLS = [
       if (url === 'back' || url === 'forward') msg = r.unchanged ? `There is no page to go ${url} to. Still on ${r.url}.` : `Went ${url} to ${r.url}`;
       else msg = `Navigated tab ${tabId} to ${r.url}`;
       if (r.title && !r.unchanged) msg += ` ("${r.title}")`;
-      if (r.noScript) msg += '. This page cannot be scripted: it may be an error page, a PDF, or a download, so check the title.';
+      if (r.noAccess) msg += '. ' + r.noAccess;
+      else if (r.noScript) msg += '. This page cannot be scripted: it may be an error page, a PDF, or a download, so check the title.';
       else if (r.ready && r.ready !== 'complete') msg += '. It is still loading.';
       if (appended) msg += `\n${contextText(s)}`;
       return [text(msg)];

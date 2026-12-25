@@ -169,7 +169,10 @@ const OPS = {
   async closeTab({ windowId, index }) { await browser.tabs.remove((await tabAt(windowId, index)).id); return true; },
   async setURL({ windowId, index, url }) { await browser.tabs.update((await tabAt(windowId, index)).id, { url }); return true; },
   async capture({ windowId }) {
-    try { return { url: await browser.tabs.captureVisibleTab(windowId, { format: 'png' }) }; }
+    try {
+      const url = await Promise.race([browser.tabs.captureVisibleTab(windowId, { format: 'png' }), sleep(8000).then(() => null)]);
+      return url ? { url } : { detail: 'Safari did not answer in 8 s. If this site is not allowed yet, allow it first' };
+    }
     catch (e) { return { detail: String((e && e.message) || e) }; }
   },
   async showTab({ windowId, index }) { await browser.tabs.update((await tabAt(windowId, index)).id, { active: true }); return true; },
@@ -183,7 +186,7 @@ const OPS = {
     if ((expectCount > 0 && tabs.length !== expectCount) || index > tabs.length) return { code: 'COUNT' };
     const tab = tabs.find((t) => t.index === index - 1);
     if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
-    if (!(await allowedOn(tab.url))) return { code: 'NOACCESS', host: new URL(tab.url).host };
+    if (!(await canReach(tab))) return { code: 'NOACCESS', host: new URL(tab.url).host };
     let out;
     // A page in the middle of being replaced can leave a script unanswered; give up after 15 s and
     // let the engine try again, as it does when AppleScript finds no page.
@@ -202,7 +205,7 @@ const OPS = {
   async runMain({ windowId, index, source }) {
     const tab = await tabAt(windowId, index);
     if (!/^(https?|file):/i.test(tab.url || '')) return { code: 'NOVALUE' };
-    if (!(await allowedOn(tab.url))) return { code: 'NOACCESS', host: new URL(tab.url).host };
+    if (!(await canReach(tab))) return { code: 'NOACCESS', host: new URL(tab.url).host };
     const [r] = await browser.scripting.executeScript({
       target: { tabId: tab.id }, world: 'MAIN', args: [source],
       func: async (src) => {
@@ -264,6 +267,29 @@ async function tabAt(windowId, index) {
 
 // Whether the user has let this extension act on url's site. Safari grants access one site at a
 // time, and on a site not yet allowed it leaves scripts waiting instead of failing, so ask first.
+// Whether a script can run in the tab now. The permission list is not enough: Safari can list a
+// site it has not been allowed on, and then leaves scripts there waiting forever. So a one-line
+// script that runs at once on any page must answer within 1.5 s. A page still loading gets the
+// benefit of the doubt (the real script has its own time limit).
+async function canReach(tab) {
+  if (!(await allowedOn(tab.url))) return false;
+  const probe = () => Promise.race([
+    browser.tabs.executeScript(tab.id, { code: '1', runAt: 'document_start' }).then(() => 'ok', () => 'error'),
+    sleep(1500).then(() => 'timeout')
+  ]);
+  if ((await probe()) !== 'timeout') return true;   // an error here is the real script's to report
+  // No answer. A page still loading may just be busy: wait (up to 10 s) for it to finish, then ask
+  // once more. A finished page that does not answer has not been allowed.
+  const until = Date.now() + 10000;
+  for (;;) {
+    let now = null;
+    try { now = await Promise.race([browser.tabs.get(tab.id), sleep(1000).then(() => null)]); } catch (e) {}
+    if (!now || now.status !== 'loading' || Date.now() > until) break;
+    await sleep(250);
+  }
+  return (await probe()) !== 'timeout';
+}
+
 async function allowedOn(url) {
   let host;
   try { host = new URL(url).hostname; } catch (e) { return false; }
@@ -336,15 +362,45 @@ function noteError(text) {
 }
 let polling = false;
 const seenJobs = new Set();
+// Safari runs one copy of this script per Safari profile, and each copy sees only its own
+// profile's windows. Every copy tells the app who it is, which windows it has and when its profile
+// last had focus, so the app can send each job to the copy that can do it (see src/bridge.js).
+const boot = Date.now();
+const instance = boot.toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+let focusedAt = 0;
+async function whoAmI() {
+  let windows = [];
+  try {
+    const wins = await Promise.race([browser.windows.getAll({ windowTypes: ['normal'] }), sleep(1500).then(() => null)]);
+    if (wins) {
+      windows = wins.map((w) => w.id);
+      if (wins.some((w) => w.focused) && !focusedAt) focusedAt = Date.now();
+    }
+  } catch (e) {}
+  return {
+    version: browser.runtime.getManifest().version, manifest: browser.runtime.getManifest().manifest_version,
+    ops: Object.keys(OPS), boot, instance, windows, focusedAt, errors: bridgeErrors
+  };
+}
+// Window changes are reported at once, not on the next poll (which can be 25 s away).
+let helloTimer = null;
+function hello() {
+  clearTimeout(helloTimer);
+  helloTimer = setTimeout(async () => {
+    try { await api('POST', '/api/bridge/hello', await whoAmI()); } catch (e) {}
+  }, 100);
+}
+browser.windows.onFocusChanged.addListener((id) => { if (id !== browser.windows.WINDOW_ID_NONE) { focusedAt = Date.now(); } hello(); });
+browser.windows.onCreated.addListener(hello);
+browser.windows.onRemoved.addListener(hello);
 async function pollJobs() {
   if (polling) return;
   polling = true;
-  const boot = Date.now();
-  const info = () => encodeURIComponent(JSON.stringify({ version: browser.runtime.getManifest().version, manifest: browser.runtime.getManifest().manifest_version, ops: Object.keys(OPS), boot, errors: bridgeErrors }));
+  const info = async () => encodeURIComponent(JSON.stringify(await whoAmI()));
   let failures = 0;
   for (;;) {
     try {
-      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${info()}`, undefined, 30000);
+      const { job } = await api('GET', `/api/bridge/next?wait=25000&info=${await info()}`, undefined, 30000);
       failures = 0;
       // A job can come twice if its acknowledgement was slow; run it once.
       if (job && !seenJobs.has(job.id)) {

@@ -638,3 +638,74 @@ test('bridge hub resends a job that was never acknowledged, and skips closed pol
   assert.equal(await r2, 1);
   hub.close();
 });
+
+test('navigating to a site the extension is not allowed on says so at once', async () => {
+  const { Session } = await import('../src/session.js');
+  const { ExtensionTransport } = await import('../src/transport.js');
+  const { callTool } = await import('../src/tools.js');
+  const ext = new ExtensionTransport({ env: {} });
+  let url = 'https://ok.test/';
+  const fake = {
+    name: 'extension',
+    listTabs: async () => ({ current: 1, tabs: [{ index: 1, url, title: 'T' }] }),
+    setURL: async (w, i, u) => { url = u; },
+    run: async () => { if (url.includes('locked.test')) ext.fail({ code: 'NOACCESS', host: 'locked.test' }); return 'complete|1|' + url; }
+  };
+  const s = new Session({ transport: fake });
+  s.state.windowId = 3;
+  s.state.tabs = [{ id: 1, index: 1, url, title: 'T' }];
+  const t0 = Date.now();
+  const r = await callTool(s, 'navigate', { url: 'https://locked.test/', tabId: 1 });
+  const text = r.content.map((c) => c.text || '').join(' ');
+  assert.ok(Date.now() - t0 < 2000, `answered quickly (${Date.now() - t0} ms)`);
+  assert.match(text, /not allowed on locked\.test/);
+  assert.match(text, /Safari Settings > Websites/);
+  assert.doesNotMatch(text, /error page, a PDF/);
+});
+
+test('bridge hub sends each job to the extension copy (Safari profile) that can do it', async () => {
+  const { BridgeHub } = await import('../src/bridge.js');
+  const hub = new BridgeHub({ jobTimeout: 2000, ackTimeout: 5000 });
+  const personal = { instance: 'p', windows: [10, 11], focusedAt: 2000 };
+  const work = { instance: 'w', windows: [20], focusedAt: 1000 };
+  // Both copies are waiting.
+  hub.hello(personal); hub.hello(work);
+  const finish = async (info, expectOp) => {
+    const j = await hub.next({ wait: 300, info });
+    if (expectOp === null) { assert.equal(j, null); return null; }
+    assert.equal(j && j.op, expectOp, `${info.instance} got ${j && j.op}`);
+    hub.ack(j.id); hub.complete(j.id, { ok: true, value: info.instance });
+    return j;
+  };
+  // A job about window 20 goes to Work, even though Personal is asking too.
+  const r1 = hub.submit('listTabs', { windowId: 20 });
+  await finish(personal, null);
+  await finish(work, 'listTabs');
+  assert.equal(await r1, 'w');
+  // A job about no window goes to the profile focused last (Personal).
+  const r2 = hub.submit('allTabs', {});
+  await finish(work, null);
+  await finish(personal, 'allTabs');
+  assert.equal(await r2, 'p');
+  // Work gains focus: now Work gets those jobs.
+  hub.hello({ ...work, focusedAt: 3000 });
+  const r3 = hub.submit('newWindow', {});
+  const j3 = await hub.next({ wait: 300, info: { ...work, focusedAt: 3000 } });
+  assert.equal(j3.op, 'newWindow');
+  hub.ack(j3.id); hub.complete(j3.id, { ok: true, value: { windowId: 21 } });
+  await r3;
+  // The new window belongs to Work right away.
+  const r4 = hub.submit('run', { windowId: 21 });
+  await finish(personal, null);
+  await finish({ ...work, focusedAt: 3000 }, 'run');
+  await r4;
+  // A waiting poll gets a job routed to it as soon as it is submitted.
+  const waiting = hub.next({ wait: 1000, info: personal });
+  const r5 = hub.submit('setURL', { windowId: 11 });
+  const j5 = await waiting;
+  assert.equal(j5.op, 'setURL');
+  hub.ack(j5.id); hub.complete(j5.id, { ok: true, value: 1 });
+  await r5;
+  assert.equal(hub.status().instances.length, 2);
+  hub.close();
+});

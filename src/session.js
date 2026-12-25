@@ -275,7 +275,7 @@ export class Session {
 
   friendly(e) {
     if (e instanceof ToolError) return e;
-    if (e instanceof SafariError) return new ToolError(e.message);
+    if (e instanceof SafariError) { const t = new ToolError(e.message); t.code = e.code; return t; }
     return e;
   }
 
@@ -283,7 +283,7 @@ export class Session {
   async settle(tabId, { maxMs = 8000, firstWait = 90, allowBlank = false } = {}) {
     await sleep(firstWait);
     const deadline = Date.now() + maxMs;
-    let navigated = false;
+    let navigated = false, noScriptSince = 0;
     for (;;) {
       let t;
       try { t = await this.tab(tabId); } catch { return navigated; }
@@ -297,6 +297,14 @@ export class Session {
           `return document.readyState+"|"+had+"|"+location.href})()`);
       } catch (e) {
         if (e instanceof ToolError) return navigated;
+        // Not allowed on this site: waiting longer will not change that.
+        if (e.code === 'NOACCESS') return true;
+        // On the extension a loading page makes a script wait, not fail; a page that keeps failing
+        // at once for 4 s cannot run scripts at all (an error page, a PDF, a download).
+        if (e.code === 'NOVALUE' && this.transport.name === 'extension') {
+          noScriptSince = noScriptSince || Date.now();
+          if (Date.now() - noScriptSince > 4000) return true;
+        }
         st = 'none|9|';
       }
       if (process.env.SAFARI_APP_DEBUG) console.error('[settle]', Date.now() % 100000, st, 'navigated=' + navigated);
@@ -348,15 +356,17 @@ export class Session {
 
   // Page info, falling back to what Safari reports for tabs that cannot run scripts (error pages, PDFs).
   async infoOrTab(tabId) {
+    let noAccess = null;
     try {
       const info = await this.op(tabId, 'info');
       if (info && !info.__navigated) return info;
     } catch (e) {
       if (!(e instanceof ToolError)) throw e;
+      if (e.code === 'NOACCESS') noAccess = e.message;
     }
     await this.sync();
     const t = await this.tab(tabId);
-    return { url: t.url, title: t.title, ready: 'unknown', noScript: true };
+    return { url: t.url, title: t.title, ready: 'unknown', noScript: true, noAccess };
   }
 
   // ---------- screenshots ----------
