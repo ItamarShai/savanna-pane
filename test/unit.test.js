@@ -748,3 +748,58 @@ test('transport: auto picks the extension when the app is running, AppleScript o
   writeFileSync(file, '{}');
   assert.equal(createTransport({ SAFARI_APP_SERVER_FILE: file }, home).name, 'applescript');
 });
+
+test('site gate: asks once per site, remembers "Always allow", forgets the rest with a new chat', async () => {
+  const { SiteGate, siteOf } = await import('../src/sites.js');
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  assert.equal(siteOf('https://www.Example.com/a?b'), 'example.com');
+  assert.equal(siteOf('about:blank'), '');
+  const file = join(mkdtempSync(join(tmpdir(), 'sites-')), 'sites.json');
+  const events = [];
+  const g = new SiteGate({ file, emit: (e) => events.push(e) });
+  const first = g.ask('a.test', { wait: 50 });
+  const again = g.ask('a.test', { wait: 50 });
+  assert.equal(events.filter((e) => e.type === 'site_ask').length, 1, 'one question for two asks');
+  assert.deepEqual(await first, { pending: events[0].id });
+  assert.deepEqual(await again, { pending: events[0].id });
+  const waiting = g.ask('a.test', { id: events[0].id, wait: 5000 });
+  assert.ok(g.answer(events[0].id, 'once'));
+  assert.deepEqual(await waiting, { answer: 'allow' });
+  assert.deepEqual(await g.ask('a.test'), { answer: 'allow' });
+  // Don't allow sticks for the chat.
+  g.ask('b.test', { wait: 10 });
+  g.answer(events.find((e) => e.site === 'b.test').id, 'deny');
+  assert.deepEqual(await g.ask('b.test'), { answer: 'deny' });
+  // Always allow is saved; a new chat keeps it and forgets the others.
+  g.ask('c.test', { wait: 10 });
+  g.answer(events.find((e) => e.site === 'c.test' && e.type === 'site_ask').id, 'always');
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).always, ['c.test']);
+  g.newChat();
+  assert.equal(g.allowed('a.test'), false);
+  assert.equal(g.allowed('c.test'), true);
+  assert.equal(new SiteGate({ file, emit: () => {} }).allowed('c.test'), true, 'read back from the file');
+  // Stop counts as Don't allow.
+  const p = g.ask('d.test', { wait: 5000 });
+  g.stopAll();
+  assert.deepEqual(await p, { answer: 'deny' });
+});
+
+test('tools ask about the site they would work on, and stop when the user says no', async () => {
+  const { callTool } = await import('../src/tools.js');
+  const asked = [];
+  const s = {
+    askSites: async (site) => { asked.push(site); if (site === 'no.test') throw new Error('The user did not allow Claude to work on no.test.'); },
+    currentUrl: async () => 'https://www.no.test/page',
+    navigate: async () => { throw new Error('should not navigate'); }
+  };
+  const r = await callTool(s, 'navigate', { url: 'no.test/x', tabId: 1 });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /did not allow Claude to work on no\.test/);
+  const r2 = await callTool(s, 'get_page_text', { tabId: 1 });
+  assert.equal(r2.isError, true);
+  assert.deepEqual(asked, ['no.test', 'no.test']);
+  await callTool(s, 'tabs_context_mcp', {}).catch(() => {});
+  assert.equal(asked.length, 2, 'listing tabs needs no permission');
+});

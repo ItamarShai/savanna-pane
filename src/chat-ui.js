@@ -165,19 +165,59 @@
           if (!ev.ok) { stepEls[ev.id].classList.add('failed'); stepEls[ev.id].textContent += ' (did not work' + (ev.note ? ': ' + ev.note : '') + ')'; }
         }
         break;
+      case 'site_ask': siteAsk(ev); break;
+      case 'site_answer': siteAnswered(ev.id, ev.choice); break;
       case 'done':
         Object.keys(stepEls).forEach(function (k) { stepEls[k].classList.remove('running'); });
+        Object.keys(asks).forEach(function (k) { siteAnswered(k, null); });
         if (ev.stopped) add(el('div', 'note', 'Stopped.'));
         else if (!ev.ok) add(el('div', 'note error', ev.error || 'Something went wrong.'));
         setBusy(false);
         break;
     }
   }
+  // "May Claude work on this site?", asked the first time Claude acts on a site in a chat.
+  var asks = {};
+  function siteAsk(ev) {
+    var box = el('div', 'ask');
+    var q = el('p', 'ask-q');
+    q.appendChild(document.createTextNode('Allow Claude to work on '));
+    q.appendChild(el('b', '', ev.site));
+    q.appendChild(document.createTextNode('?'));
+    box.appendChild(q);
+    box.appendChild(el('p', 'ask-sub', 'Claude will read the page and can click, type and fill in forms there.'));
+    var row = el('div', 'ask-row');
+    [['once', 'Allow for this chat', 'primary'], ['always', 'Always allow', ''], ['deny', 'Don\u2019t allow', '']].forEach(function (b) {
+      var btn = el('button', b[2], b[1]);
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        row.querySelectorAll('button').forEach(function (x) { x.disabled = true; });
+        api('/api/site/answer', { id: ev.id, choice: b[0] }).catch(function () { row.querySelectorAll('button').forEach(function (x) { x.disabled = false; }); });
+      });
+      row.appendChild(btn);
+    });
+    box.appendChild(row);
+    asks[ev.id] = box;
+    steps = null; current = null; text = '';
+    add(box);
+  }
+  function siteAnswered(id, choice) {
+    var box = asks[id];
+    if (!box) return;
+    delete asks[id];
+    var site = box.querySelector('b').textContent;
+    box.className = 'note';
+    box.textContent = choice === 'always' ? 'You allowed Claude on ' + site + ' from now on.'
+      : choice === 'once' ? 'You allowed Claude on ' + site + ' for this chat.'
+      : choice === 'deny' ? 'You did not allow Claude on ' + site + '.'
+      : 'Claude did not get an answer about ' + site + '.';
+  }
+
   function resetLog() {
     Array.prototype.slice.call(log.children).forEach(function (c) { if (c.id !== 'empty') c.remove(); });
     $('empty').hidden = false;
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
-    current = null; steps = null; text = ''; queued = ''; stepEls = {};
+    current = null; steps = null; text = ''; queued = ''; stepEls = {}; asks = {};
   }
 
   // ----- setup: install Claude Code, sign in, and (in the app) check Safari -----

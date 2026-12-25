@@ -16,6 +16,7 @@ import { createTransport } from './transport.js';
 import { SAFARI_APP, fillBrand, githubRepo } from './brand.js';
 import { BridgeHub } from './bridge.js';
 import { ChatStore } from './chats.js';
+import { SiteGate } from './sites.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // Checks for a newer release only when brand.json names this app's own GitHub repository.
@@ -270,7 +271,9 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     SAFARI_APP_WINDOW_POS: `${chatWidth},30`,
     SAFARI_APP_WINDOW_SIZE: process.env.SAFARI_APP_WINDOW_SIZE || `${Math.max(700, Math.min(1280, sw - chatWidth))}x${Math.max(500, Math.min(900, sh - 10))}`,
     // The app drives Safari through its own extension (the panel's way in), not AppleScript.
-    SAFARI_APP_TRANSPORT: process.env.SAFARI_APP_TRANSPORT || (app ? 'extension' : 'applescript')
+    SAFARI_APP_TRANSPORT: process.env.SAFARI_APP_TRANSPORT || (app ? 'extension' : 'applescript'),
+    // Ask in the chat before Claude works on a site for the first time (see sites.js).
+    SAFARI_APP_ASK_SITES: process.env.SAFARI_APP_ASK_SITES || (app ? '1' : '0')
   };
   const transport = createTransport(env);
   const state = { sessionId: null, tools: {}, streamed: false, pageSent: '', app };
@@ -357,6 +360,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   }
   // A fresh, empty conversation; the last one stays in the history.
   function startOver() {
+    sites.newChat();
     chat = null;
     state.sessionId = null;
     state.pageSent = '';
@@ -380,6 +384,8 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     const line = `data: ${JSON.stringify(ev)}\n\n`;
     for (const res of clients) res.write(line);
   };
+
+  const sites = new SiteGate({ file: join(homedir(), 'Library', 'Application Support', SAFARI_APP.id, 'sites.json'), emit });
 
   // The session's own Safari window, and the chat page, never count as "the page you are on".
   const sessionName = `chat-${chatId}`;
@@ -575,7 +581,15 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         }
         return json(res, 200, { ok: true });
       }
+      // The MCP server asks whether Claude may work on a site; the panel answers.
+      if (url.pathname === '/api/site/ask') {
+        const site = String(body.site || '').slice(0, 200);
+        if (!site) return json(res, 400, { error: 'no site' });
+        return json(res, 200, await sites.ask(site, { id: body.id }));
+      }
+      if (url.pathname === '/api/site/answer') return json(res, 200, { ok: sites.answer(body.id, String(body.choice || '')) });
       if (url.pathname === '/api/stop') {
+        sites.stopAll();
         if (child) { child.stopRequested = true; child.kill('SIGTERM'); }
         return json(res, 200, { ok: true });
       }

@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, unlinkSy
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { RUNTIME_SOURCE } from './runtime.js';
-import { createTransport, noAccessMessage } from './transport.js';
+import { createTransport, noAccessMessage, ExtensionTransport } from './transport.js';
+import { askSite } from './sites.js';
 import { SAFARI_APP } from './brand.js';
 import { run, scratchDir, SafariError } from './osa.js';
 import { decodePNG, encodePNG, resample } from './png.js';
@@ -54,6 +55,12 @@ export class Session {
     // The app hosting this server, named in messages about macOS permissions.
     this.hostApp = String(env.SAFARI_APP_HOST_APP || '').slice(0, 60);
     this.job = 0;
+    // In the app's chat, ask the user before working on a site for the first time (see sites.js).
+    // askSites(site) resolves when allowed and throws when not.
+    if (env.SAFARI_APP_ASK_SITES === '1') {
+      const server = new ExtensionTransport({ env });
+      this.askSites = (site) => askSite((m, p, b) => server.call(m, p, b), site);
+    }
   }
 
   save() {
@@ -297,6 +304,14 @@ export class Session {
       if (args.ref || args.coordinate) delete this.focusFrame[tabId];
     }
     return this.page(tabId, fn, opts);
+  }
+
+  // The address the tab shows right now ('' when Safari hides it).
+  async currentUrl(tabId) {
+    const t = await this.tab(tabId);
+    const info = await this.transport.listTabs(this.state.windowId);
+    const now = info && info.tabs.find((x) => x.index === t.index);
+    return (now && now.url) || '';
   }
 
   // The extension's record of a tab's requests with status codes; [] where there is none.

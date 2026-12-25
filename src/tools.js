@@ -6,6 +6,7 @@ import { ToolError } from './session.js';
 import { replBody } from './repl.js';
 import { decodePNG, fillRect, drawRing, drawLine } from './png.js';
 import { encodeGIF } from './gif.js';
+import { siteOf, NO_SITE_TOOLS } from './sites.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (t) => ({ type: 'text', text: t });
@@ -682,6 +683,7 @@ export const TOOLS = [
           if (!tool || name === 'browser_batch') throw new ToolError(name === 'browser_batch' ? 'browser_batch cannot be nested.' : `Unknown tool "${item.name}".`);
           const input = item.input || {};
           if (PAGE_TOOLS.has(name) && (input.tabId === undefined || input.tabId === null)) throw new ToolError('tabId is required inside browser_batch.');
+          await checkSite(s, tool.name, input);
           const content = await tool.run(s, input, { batch: true });
           content.forEach((c, j) => out.push(c.type === 'text' && j === 0 ? text(`${tag}: ${c.text}`) : c));
         } catch (e) {
@@ -733,10 +735,23 @@ export const INSTRUCTIONS = [
 ].join('\n');
 
 // Runs one tool and returns an MCP result. Expected failures come back as isError results.
+// Asks the chat's user before a tool works on a site they have not allowed yet (see sites.js). Only
+// where the chat asked for it (SAFARI_APP_ASK_SITES); otherwise the domain settings alone apply.
+async function checkSite(session, name, args) {
+  if (!session || !session.askSites || NO_SITE_TOOLS.has(name) || name === 'browser_batch') return;
+  let url = '';
+  if (name === 'navigate' && args.url && args.url !== 'back' && args.url !== 'forward') url = normalizeURL(String(args.url));
+  else if (args.tabId !== undefined) url = await session.currentUrl(args.tabId).catch(() => '');
+  const site = siteOf(url);
+  if (!site) return;
+  try { await session.askSites(site); } catch (e) { throw new ToolError(e.message); }
+}
+
 export async function callTool(session, name, args) {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return { content: [text(`Unknown tool "${name}".`)], isError: true };
   try {
+    await checkSite(session, name, args || {});
     const r = await tool.run(session, args || {}, {});
     return Array.isArray(r) ? { content: r } : r;
   } catch (e) {
