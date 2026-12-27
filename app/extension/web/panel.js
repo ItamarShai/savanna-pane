@@ -21,7 +21,8 @@
     'border-left: 1px solid rgba(0, 0, 0, 0.12); box-shadow: -2px 0 12px rgba(0, 0, 0, 0.06);';
   const root = host.attachShadow({ mode: 'closed' });
   const frame = document.createElement('iframe');
-  frame.src = browser.runtime.getURL('sidebar.html') + '#tab=' + tabId;
+  // A fresh copy each time: Safari otherwise keeps showing the panel from before an update.
+  frame.src = browser.runtime.getURL('sidebar.html') + '?v=' + Date.now() + '#tab=' + tabId;
   frame.title = '{{SAFARI_APP}}';
   frame.style.cssText = 'border: 0; width: 100%; height: 100%; display: block;';
   root.appendChild(frame);

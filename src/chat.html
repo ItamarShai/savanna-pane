@@ -8,14 +8,15 @@
   /* Colours and type follow Claude's own apps: warm paper ground, clay accent, serif replies. */
   :root {
     color-scheme: light dark;
-    --bg: #faf9f5; --text: #141413; --muted: #6b6a63; --line: #1f1e1d26; --field: #ffffff; --soft: #f0eee6;
-    --accent: #c96442; --accent-hover: #b5573a; --accent-text: #ffffff; --link: #a8502f; --error: #b53333;
-    --shadow: 0 4px 20px #0000000a;
+    /* The brand palette (brand.json's name, issue #1): clay, amber, paper and ink. */
+    --bg: #faf5ee; --text: #232d37; --muted: #6d675f; --line: #232d3722; --field: #fffdf9; --soft: #f1e6d7;
+    --accent: #c85a32; --accent-hover: #b04d29; --accent-text: #ffffff; --link: #a8482a; --error: #b53333;
+    --logo: #c85a32; --shadow: 0 4px 20px #5a3a1a12;
     --serif: Charter, "Iowan Old Style", Georgia, serif;
     --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #262624; --text: #faf9f5; --muted: #b0aea5; --line: #dedcd126; --field: #30302e; --soft: #141413; --accent: #d97757; --accent-hover: #e08a6d; --accent-text: #1f1e1d; --link: #e39a80; --error: #f08b80; --shadow: 0 4px 20px #00000033; }
+    :root { --bg: #1d242c; --text: #f5ece1; --muted: #b3aa9e; --line: #f5ece124; --field: #27303a; --soft: #141a20; --accent: #e69e43; --accent-hover: #efb064; --accent-text: #232d37; --link: #eeb06a; --error: #f08b80; --logo: #e69e43; --shadow: 0 4px 20px #00000040; }
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -23,6 +24,7 @@
   /* Header: the name and account on the left, two quiet icon actions on the right, a hairline below. */
   header { display: flex; align-items: center; gap: 4px; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--line); }
   header .titles { flex: 1; min-width: 0; }
+  header .logo { width: 30px; height: 30px; flex-shrink: 0; color: var(--logo); margin-right: 6px; }
   header h1 { font: 500 17px/1.25 var(--serif); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #account { font-size: 12px; line-height: 1.4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #account:empty { display: none; }
@@ -118,6 +120,12 @@
 </head>
 <body>
 <header>
+  <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+    <path d="M6.5 28.5V14a9.5 9.5 0 0 1 19 0v14.5z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M15.2 27.3c.3-3 .4-5.6.3-8.2l-4.2-2.6.8-.9 3.6 2.2-1.4-2.6 1-.4 1.4 2.8 1.4-2.8 1 .4-1.4 2.6 3.6-2.2.8.9-4.2 2.6c-.1 2.6 0 5.2.3 8.2z" fill="currentColor"/>
+    <ellipse cx="16" cy="15" rx="7.5" ry="1.9" fill="currentColor"/>
+    <ellipse cx="16" cy="13.7" rx="4.6" ry="1.5" fill="currentColor"/>
+  </svg>
   <div class="titles">
     <h1 id="title">Claude in Safari</h1>
     <div id="account"></div>
@@ -172,7 +180,7 @@
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
     </button>
   </div>
-  <textarea id="input" rows="1" placeholder="How can I help you today?" aria-label="Message"></textarea>
+  <textarea id="input" rows="1" placeholder="Ask {{SAFARI_APP}}…" aria-label="Message"></textarea>
   <div class="bar">
     <button id="add-page" type="button" title="Include the page you are looking at in Safari">Add current page</button>
     <button id="send" class="round" type="submit" aria-label="Send message" title="Send">
