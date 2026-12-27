@@ -38,23 +38,23 @@ works with a Claude subscription through Claude Code, and with any other MCP cli
 2. **Get the code and the command:**
 
    ```bash
-   git clone https://github.com/ItamarShai/claudpanion
-   cd claudpanion
+   git clone https://github.com/ItamarShai/savanna-pane
+   cd savanna-pane
    npm link
    ```
 
-   `npm link` puts the `claudpanion` command on your PATH. There are no npm dependencies to install.
+   `npm link` puts the `savanna-pane` command on your PATH. There are no npm dependencies to install.
 
 3. **Add it to Claude Code:**
 
    ```bash
-   claudpanion install --scope user
+   savanna-pane install --scope user
    ```
 
 4. **Check that everything works:**
 
    ```bash
-   claudpanion doctor
+   savanna-pane doctor
    ```
 
 The first time, macOS asks whether your terminal may control Safari. Say yes. Screenshots also need
@@ -69,7 +69,7 @@ For other MCP clients:
 ```json
 {
   "mcpServers": {
-    "safari": { "command": "node", "args": ["/path/to/claudpanion/bin/safari-app.js", "serve"] }
+    "safari": { "command": "node", "args": ["/path/to/savanna-pane/bin/safari-app.js", "serve"] }
   }
 }
 ```
@@ -77,7 +77,7 @@ For other MCP clients:
 ## Chat with Claude in Safari
 
 ```bash
-claudpanion chat
+savanna-pane chat
 ```
 
 This opens a chat page in a Safari window on the left, and Claude browses in a second window beside it.
@@ -86,7 +86,7 @@ Each step Claude takes appears in the chat as it happens, followed by the answer
 The chat runs on your Claude account through Claude Code. If Claude Code is signed out, the page offers
 Claude Code's own sign-in (`claude auth login`). To bill an API key instead, set `ANTHROPIC_API_KEY`.
 `--profile <name>` gives the chat its own sign-in, kept in
-`~/Library/Application Support/claudpanion/profiles`.
+`~/Library/Application Support/savanna-pane/profiles`.
 
 This project never signs in to claude.ai itself, and never sees or stores your credentials. It runs the
 official Claude Code on your Mac, signed in with your own account. Anthropic's rules allow you to use
@@ -129,25 +129,25 @@ painting a window that is completely covered, so keep a corner of it visible for
 | `browser_batch` | Run several of the above in one call |
 | `list_connected_browsers`, `select_browser`, `switch_browser` | Present for compatibility. There is one browser: this Mac's Safari |
 
-Run `claudpanion tools <name>` to see a tool's parameters.
+Run `savanna-pane tools <name>` to see a tool's parameters.
 
 ## Command line
 
 Every tool is also a command. State is kept between commands in a named session.
 
 ```bash
-claudpanion navigate --url example.com
-claudpanion find --tabId 1 --query "learn more link"
-claudpanion computer --tabId 1 --action left_click --ref ref_8
-claudpanion computer --tabId 1 --action screenshot --out page.jpg
-claudpanion close
+savanna-pane navigate --url example.com
+savanna-pane find --tabId 1 --query "learn more link"
+savanna-pane computer --tabId 1 --action left_click --ref ref_8
+savanna-pane computer --tabId 1 --action screenshot --out page.jpg
+savanna-pane close
 ```
 
 Add `--session work` for a second set of tabs, `--raw` for the full MCP result, or `--json '{...}'` to
 pass the input as JSON.
 
 ```bash
-claudpanion run "open the Hacker News front page and list the top three titles"
+savanna-pane run "open the Hacker News front page and list the top three titles"
 ```
 
 `run` starts Claude Code in headless mode with only the Safari tools allowed. Add `--api` to use the
@@ -197,7 +197,7 @@ Environment variables on the server (for Claude Code: `claude mcp add safari -e 
 
 ## Troubleshooting
 
-Run `claudpanion doctor` first. It checks each requirement and says how to fix what fails.
+Run `savanna-pane doctor` first. It checks each requirement and says how to fix what fails.
 
 - "Safari is blocking scripted JavaScript": do step 1 of the setup.
 - "macOS has not allowed this program to control Safari": System Settings, Privacy & Security,

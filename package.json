@@ -1,10 +1,10 @@
 {
-  "name": "claudpanion",
+  "name": "savanna-pane",
   "version": "0.7.4",
   "description": "Let Claude (or any MCP client) drive your real Safari: navigate, read, click, type, screenshot. An MCP server and CLI for macOS with no dependencies.",
   "type": "module",
   "bin": {
-    "claudpanion": "bin/safari-app.js"
+    "savanna-pane": "bin/safari-app.js"
   },
   "files": [
     "bin",
@@ -40,6 +40,6 @@
   "author": "Based on safari-mcp by Philip Glenn",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ItamarShai/claudpanion.git"
+    "url": "git+https://github.com/ItamarShai/savanna-pane.git"
   }
 }
