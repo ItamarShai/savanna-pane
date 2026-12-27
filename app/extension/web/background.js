@@ -16,16 +16,24 @@ const injectFile = (tabId, file) => browser.scripting
 // Tabs whose panel is open. The panel reports when it opens or closes; after a page load in one of
 // these tabs the panel is put back, so it stays beside the pages you browse, as a side panel would.
 const panelTabs = new Set();
-async function openPanel(tabId, reopen) {
-  await injectFunc(tabId, (id, again) => { window.__safariAppTab = id; if (again) window.__safariAppReopen = true; }, [tabId, !!reopen]);
+// show: open it, never toggle it shut (for the app, which opens the panel when you open the app).
+async function openPanel(tabId, reopen, show) {
+  await injectFunc(tabId, (id, again, open) => {
+    window.__safariAppTab = id;
+    if (again) window.__safariAppReopen = true;
+    if (open) window.__safariAppShow = true;
+  }, [tabId, !!reopen, !!show]);
   await injectFile(tabId, 'panel.js');
 }
 toolbarButton.onClicked.addListener(async (tab) => {
+  // Start the app in the background if it is not running, so the panel finds it ready.
+  native({ action: 'start' }).catch(() => {});
   try {
     await openPanel(tab.id, false);
   } catch (e) {
-    // Safari's own pages (start page, settings, PDFs) cannot hold a panel: open the app instead.
-    native({ action: 'open' }).catch(() => {});
+    // Safari's own pages (start page, settings, PDFs) cannot hold a panel: it opens once a web
+    // page loads in this tab.
+    panelTabs.add(tab.id);
   }
 });
 browser.tabs.onUpdated.addListener((tabId, change, tab) => {
@@ -276,6 +284,19 @@ const OPS = {
     const list = netLog.get(tab.id) || [];
     if (clear) netLog.set(tab.id, []);
     return { requests: list, watching: Boolean(browser.webRequest) };
+  },
+  // Opened from the app: the panel in the front window's tab. A page that cannot hold it (Safari's
+  // start page, or a site the extension is not allowed on) gets it once a web page loads there.
+  async openPanel() {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) return { opened: false, reason: 'NO_TAB' };
+    try {
+      await openPanel(tab.id, false, true);
+      return { opened: true };
+    } catch (e) {
+      panelTabs.add(tab.id);
+      return { opened: false, pending: true };
+    }
   },
   async ping() { const m = browser.runtime.getManifest(); return { pong: true, version: m.version, manifest: m.manifest_version }; }
 };

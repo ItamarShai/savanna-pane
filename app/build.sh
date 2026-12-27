@@ -98,5 +98,10 @@ if [ -d "$INSTALLED" ]; then
   pluginkit -r "$EXT" 2>/dev/null || true
   "$LSR" -u "$APP" 2>/dev/null || true
   pluginkit -a "$INSTALLED/Contents/PlugIns/SafariAppExtension.appex" 2>/dev/null || true
+else
+  # No installed copy: register this build, or Safari drops the extension from its list until the
+  # rebuilt app is next opened.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true
+  pluginkit -a "$APP/Contents/PlugIns/SafariAppExtension.appex" 2>/dev/null || true
 fi
 echo "Built $APP ($VERSION, $ARCH)"

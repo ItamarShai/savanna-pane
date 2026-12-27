@@ -46,7 +46,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         case "api":
             Relay.request(message, reply: reply)
         default:
-            open(activate: true) { error in reply(["ok": error == nil, "error": error?.localizedDescription ?? ""]) }
+            // "start" (the toolbar button) and "open" (the panel's button when the app is not
+            // running): start the app in the background. It has no window to show.
+            Relay.withServer(launch: true) { s in reply(["ok": s != nil]) }
         }
     }
 }
@@ -55,9 +57,12 @@ func open(activate: Bool, done: @escaping (Error?) -> Void) {
     let config = NSWorkspace.OpenConfiguration()
     config.activates = activate
     config.addsToRecentItems = false
-    // Started for the panel: run without showing the app's own window.
-    if !activate { config.arguments = ["--background"] }
-    NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, error in done(error) }
+    // Started for the panel: run in the background, without opening the panel again.
+    config.arguments = ["--background"]
+    NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, error in
+        if let error { trace("could not open the app: \(error.localizedDescription)") }
+        done(error)
+    }
 }
 
 enum Relay {

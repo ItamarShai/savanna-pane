@@ -244,10 +244,10 @@
       o.text = 'This chat uses Claude Code for your Claude account. Install it from claude.com/claude-code, then reload this page.';
     } else if (mode === 'signin') {
       o.title = 'Use your Claude Code sign-in';
-      o.text = pressed ? (s.app ? 'Finish signing in to Claude Code in your browser. This window will continue on its own.' : 'Finish signing in to Claude Code in the Terminal window that just opened. This page will continue on its own.')
+      o.text = pressed ? (s.app ? 'Finish signing in to Claude Code in your browser. This ' + (sidebar ? 'panel' : 'window') + ' will continue on its own.' : 'Finish signing in to Claude Code in the Terminal window that just opened. This page will continue on its own.')
         : 'This app works through Claude Code, Anthropic\'s own program, on your Mac. Sign in to Claude Code with your own Claude account, for your own use, on Anthropic\'s sign-in page. This app never sees your password.';
       o.button = pressed ? 'Open the sign-in page again' : 'Sign in to Claude Code';
-      if (s.app && bridge) o.alt = 'Use an API key instead';
+      if (s.app && (bridge || sidebar)) o.alt = 'Use an API key instead';
       else if (sidebar) o.small = '';
       else o.small = 'Using an API key instead? Quit this chat, set ANTHROPIC_API_KEY, and start it again.';
     } else if (mode === 'safari' && gateCode === 'NOT_AUTHORIZED') {
@@ -274,8 +274,6 @@
       o.text = (check && check.message) || 'Something went wrong while checking Safari.';
       o.button = 'Check again';
     }
-    // The sidebar is small and short-lived, so setup happens in the app's own window.
-    if (sidebar) { o.text = 'Finish setting up in the {{SAFARI_APP}} window, then come back to this page.'; o.steps = []; o.button = 'Open {{SAFARI_APP}}'; o.disabled = false; o.small = ''; o.alt = ''; }
     $('gate-title').textContent = o.title;
     $('gate-text').textContent = o.text;
     var ol = $('gate-steps');
@@ -309,7 +307,7 @@
     $('gate-title').textContent = 'Can\'t reach {{SAFARI_APP}}';
     $('gate-text').textContent = (e && e.message) || 'The app did not answer.';
     $('gate-steps').hidden = true; $('gate-small').hidden = true; $('gate-alt-row').hidden = true;
-    $('signin').textContent = 'Open {{SAFARI_APP}}'; $('signin').hidden = false; $('signin').disabled = false;
+    $('signin').textContent = 'Start {{SAFARI_APP}}'; $('signin').hidden = false; $('signin').disabled = false;
     if (!polling) poll(4000);
   }
   function checkStatus() {
@@ -336,14 +334,19 @@
   }
   $('signin').addEventListener('click', function () {
     var fail = function (e) { $('gate-text').textContent = e.message; };
-    if (sidebar) { T.openApp(); poll(3000); return; }
+    // The app has no window: setup happens here, through the app. When the app is not running, the
+    // button starts it.
+    if (sidebar && gateMode === 'unreachable') { T.openApp(); poll(3000); return; }
     if (gateMode === 'install') api('/api/install', {}).then(function () { poll(2000); checkStatus(); }).catch(fail);
     else if (gateMode === 'signin') api('/api/login', {}).then(function () { pressed = true; poll(2500); checkStatus(); }).catch(fail);
     else if (gateCode === 'NOT_AUTHORIZED') api('/api/open', { what: 'automation' }).catch(fail);
     else if (gateCode === 'JS_DISABLED') api('/api/open', { what: 'safari' }).catch(fail);
     else checkStatus();
   });
-  $('gate-alt').addEventListener('click', function () { $('keybox').hidden = false; $('gate-alt-row').hidden = true; $('key').focus(); });
+  $('gate-alt').addEventListener('click', function () {
+    // In the panel the app asks for the key in a dialog of its own, so the key never passes through a page.
+    if (sidebar) { api('/api/ask-key', {}).then(function () { poll(2500); }).catch(function (e) { $('gate-text').textContent = e.message; }); return; }
+    $('keybox').hidden = false; $('gate-alt-row').hidden = true; $('key').focus(); });
   function saveKey() {
     var k = $('key').value.trim();
     if (!k || !bridge) return;

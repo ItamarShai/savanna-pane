@@ -2,7 +2,11 @@
 // panel is open: shows or hides the SAFARI_APP panel, docked at the right edge like a browser side
 // panel, and reads the page for it. The page's own scripts cannot see the panel or this code.
 (() => {
-  if (window.__safariAppPanel) { window.__safariAppPanel.toggle(); return; }
+  if (window.__safariAppPanel) {
+    if (window.__safariAppShow) { delete window.__safariAppShow; window.__safariAppPanel.open(); } else window.__safariAppPanel.toggle();
+    return;
+  }
+  delete window.__safariAppShow;
   const tabId = window.__safariAppTab;
   // Set by the background script when it reopens the panel after a page load.
   const reopening = window.__safariAppReopen === true;
@@ -78,7 +82,7 @@
     try { browser.runtime.sendMessage({ type: 'panelState', open: on }).catch(() => {}); } catch (e) {}
     try { frame.contentWindow.postMessage({ safariApp: on ? 'shown' : 'hidden' }, '*'); } catch (e) {}
   };
-  window.__safariAppPanel = { toggle() { show(host.style.display === 'none'); } };
+  window.__safariAppPanel = { toggle() { show(host.style.display === 'none'); }, open() { if (host.style.display === 'none') show(true); } };
   show(true);
   if (reopening) delete window.__safariAppReopen;
   window.addEventListener('resize', () => setWidth(width));

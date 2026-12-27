@@ -619,6 +619,23 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         try { chats.remove(id); } catch { return json(res, 404, { error: 'Unknown chat.' }); }
         return json(res, 200, { ok: true });
       }
+      // The app opens the Safari side panel when you open it: wait for the extension, then have it
+      // show the panel in the front tab. Anything in the way comes back as a code, and the app shows
+      // a short message instead (the extension is off, or Safari is not answering). Setup, when
+      // it is not finished, happens in the panel.
+      if (app && url.pathname === '/api/panel') {
+        const until = Date.now() + Math.max(0, Math.min(20000, Number(body.wait) || 15000));
+        while (!bridge.connected && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+        if (!bridge.connected) return json(res, 200, { ok: false, code: 'NO_EXTENSION' });
+        try {
+          return json(res, 200, { ok: true, ...(await bridge.submit('openPanel', {}, { timeout: 4000 })) });
+        } catch (e) {
+          return json(res, 200, { ok: false, code: e.code || 'ERROR', error: e.message });
+        }
+      }
+      // The panel's "Use an API key": the app asks for it in a small dialog of its own (it reads this
+      // line from the engine), so the key goes straight to the keychain, never through a page.
+      if (app && url.pathname === '/api/ask-key') { console.log('Ask for an API key'); return json(res, 200, { ok: true }); }
       if (app && url.pathname === '/api/install') { installClaude(); return json(res, 200, { ok: true }); }
       if (app && url.pathname === '/api/safari-check') return json(res, 200, await safariCheck());
       if (app && url.pathname === '/api/open') {

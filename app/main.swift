@@ -14,6 +14,10 @@ let environment = ProcessInfo.processInfo.environment
 let testMode = environment["SAFARI_APP_TEST"] == "1"
 // Started by the Safari panel: run the chat server without showing this window.
 let startHidden = CommandLine.arguments.contains("--background")
+// The chat server's token, from the address the engine prints.
+func chatToken(_ chat: URL) -> String? {
+    URLComponents(url: chat, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value
+}
 let appGroup = Bundle.main.object(forInfoDictionaryKey: "SafariAppGroup") as? String ?? ""
 
 // Where the Safari extension finds this app's chat server (shared with it through the app group).
@@ -22,8 +26,7 @@ enum ServerFile {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appendingPathComponent("server.json")
     }
     static func write(_ chat: URL) {
-        guard let file = url, let port = chat.port,
-              let token = URLComponents(url: chat, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value,
+        guard let file = url, let port = chat.port, let token = chatToken(chat),
               let data = try? JSONSerialization.data(withJSONObject: ["port": port, "token": token]) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600])
@@ -65,6 +68,7 @@ final class Engine {
     private var restarts = 0
     var onURL: ((URL) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onAskKey: (() -> Void)?
 
     func start() {
         stopping = false
@@ -112,6 +116,7 @@ final class Engine {
                 restarts = 0
                 onURL?(url)
             }
+            if line == "Ask for an API key" { onAskKey?() }
         }
     }
 
@@ -143,6 +148,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var web: WKWebView!
     let engine = Engine()
     var chatURL: URL?
+    // Opening the app opens the Safari side panel; this waits for the engine's address.
+    var panelWanted = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
@@ -187,25 +194,129 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             self?.web.load(URLRequest(url: url))
             if !testMode { ServerFile.write(url) }
             if testMode, let path = environment["SAFARI_APP_URL_FILE"] { try? url.absoluteString.write(toFile: path, atomically: true, encoding: .utf8) }
+            if self?.panelWanted == true { self?.panelWanted = false; self?.openSafariPanel() }
         }
         engine.onFailure = { [weak self] text in self?.fail(text) }
+        engine.onAskKey = { [weak self] in self?.askForKey() }
         engine.start()
 
-        if testMode || startHidden {
-            if testMode { window.orderBack(nil) }
+        // The window is only for the build's own checks. Everyone else gets the Safari panel, with
+        // this app in the menu bar.
+        if testMode {
+            window.orderBack(nil)
         } else {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            buildStatusItem()
+            if !startHidden { panelWanted = true }
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // The app is plumbing for the Safari panel: closing its window keeps it running for the panel.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    // The toolbar button opens the app again while it runs. Bring the window back if it was minimized.
+    // Opening the app again (Dock, Finder, Spotlight) opens the Safari panel, unless this window is
+    // already up (during setup, say).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.makeKeyAndOrderFront(nil)
-        return true
+        if !testMode { openSafariPanel() }
+        return false
+    }
+
+    var statusItem: NSStatusItem?
+    // The menu bar icon: the toolbar button's own picture, drawn by macOS in the menu bar's colors.
+    func buildStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let icon = Bundle.main.builtInPlugInsURL?.appendingPathComponent("SafariAppExtension.appex/Contents/Resources/icons/toolbar-38.png")
+        if let icon, let image = NSImage(contentsOf: icon) {
+            image.size = NSSize(width: 18, height: 18)
+            image.isTemplate = true
+            item.button?.image = image
+        } else {
+            item.button?.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: appName)
+        }
+        item.button?.toolTip = appName
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            let m = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            m.target = self
+            menu.addItem(m)
+        }
+        add("Open Side Panel in Safari", #selector(openSafariPanel(_:)))
+        menu.addItem(.separator())
+        add("Use an API Key…", #selector(askForKey(_:)))
+        add("Remove API Key…", #selector(removeKey(_:)))
+        add("Allow Screenshots…", #selector(allowScreenshots(_:)))
+        add("Safari Extension Settings…", #selector(showExtension(_:)))
+        add("Report a Problem…", #selector(reportProblem(_:)))
+        menu.addItem(.separator())
+        add("About \(appName)", #selector(about(_:)))
+        add("Quit \(appName)", #selector(quit(_:)))
+        item.menu = menu
+        statusItem = item
+    }
+    @objc func about(_ sender: Any?) {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
+    }
+    @objc func quit(_ sender: Any?) { NSApp.terminate(nil) }
+
+    // A small dialog, not a window: the key goes to the keychain, and the engine restarts with it.
+    @objc func askForKey(_ sender: Any? = nil) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "Use an Anthropic API key"
+        a.informativeText = "Claude will use this key instead of your Claude Code sign-in. It is kept in your Mac's keychain."
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "sk-ant-…"
+        a.accessoryView = field
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, key.count < 500 else { return }
+        if Keychain.set(keyAccount, key) { engine.restart() } else { fail("The key could not be saved in your keychain.") }
+    }
+
+    // Says what stopped the panel from opening, with a way to fix it.
+    func panelProblem(_ code: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        if code == "NO_EXTENSION" {
+            a.messageText = "Turn on the \(appName) Safari extension"
+            a.informativeText = "In Safari's Settings, click Extensions and tick \(appName). If it is not listed, turn on Developer > Allow unsigned extensions first."
+            a.addButton(withTitle: "Open Safari Settings")
+            a.addButton(withTitle: "Not Now")
+            if a.runModal() == .alertFirstButtonReturn { showExtension(nil) }
+        } else {
+            a.messageText = "Safari did not answer"
+            a.informativeText = "Click the \(appName) button in Safari's toolbar on any web page to open the side panel. If Safari seems stuck, quit it and open it again."
+            a.runModal()
+        }
+    }
+
+    // Brings Safari forward (starting it if needed) and has the extension show the side panel in the
+    // front tab. If setup is not finished, the extension is off or Safari is not answering, this
+    // window opens instead, where setup explains what to do.
+    @objc func openSafariPanel(_ sender: Any? = nil) {
+        guard let chat = chatURL, let port = chat.port, let token = chatToken(chat),
+              let url = URL(string: "http://127.0.0.1:\(port)/api/panel") else { panelWanted = true; return }
+        if let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") {
+            let c = NSWorkspace.OpenConfiguration()
+            c.activates = true
+            c.addsToRecentItems = false
+            NSWorkspace.shared.openApplication(at: safari, configuration: c) { _, _ in }
+        }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.timeoutInterval = 30
+        r.setValue(token, forHTTPHeaderField: "x-chat-token")
+        r.setValue("application/json", forHTTPHeaderField: "content-type")
+        r.httpBody = Data("{\"wait\":15000}".utf8)
+        URLSession.shared.dataTask(with: r) { [weak self] data, _, _ in
+            let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let ok = j?["ok"] as? Bool == true
+            let code = j?["code"] as? String ?? ""
+            DispatchQueue.main.async { if !ok { self?.panelProblem(code) } }
+        }.resume()
     }
 
     // Opens Safari's settings at this app's extension, where the toolbar button is switched on.
@@ -301,6 +412,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let appItem = NSMenuItem(), app = NSMenu()
         app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
+        let panel = NSMenuItem(title: "Open Side Panel in Safari", action: #selector(openSafariPanel(_:)), keyEquivalent: "")
+        panel.target = self
+        app.addItem(panel)
         let ext = NSMenuItem(title: "Add Toolbar Button to Safari…", action: #selector(showExtension(_:)), keyEquivalent: "")
         ext.target = self
         app.addItem(ext)
@@ -334,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let winItem = NSMenuItem(), win = NSMenu(title: "Window")
         win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
         winItem.submenu = win
         main.addItem(winItem)
         NSApp.mainMenu = main
@@ -351,5 +466,6 @@ if CommandLine.arguments.contains("--selftest") {
 let application = NSApplication.shared
 let delegate = AppDelegate()
 application.delegate = delegate
-application.setActivationPolicy(.regular)
+// No Dock icon: the app lives in the menu bar (the build's checks keep a regular app).
+application.setActivationPolicy(testMode ? .regular : .accessory)
 application.run()
