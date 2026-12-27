@@ -45,10 +45,13 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         switch message["action"] as? String {
         case "api":
             Relay.request(message, reply: reply)
+        case "server":
+            // Where the running app's server is, so the background script can talk to it directly.
+            Relay.withServer(launch: false) { s in reply(s.map { ["port": $0.port, "token": $0.token] } ?? ["error": "not running"]) }
         default:
             // "start" (the toolbar button) and "open" (the panel's button when the app is not
             // running): start the app in the background. It has no window to show.
-            Relay.withServer(launch: true) { s in reply(["ok": s != nil]) }
+            Relay.withServer(launch: true) { s in reply(["ok": s != nil, "port": s?.port ?? 0]) }
         }
     }
 }

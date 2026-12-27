@@ -82,6 +82,30 @@ swift app/icon.swift "$OUT/toolbar-1024.png" toolbar
 for s in 16 19 32 38; do sips -z $s $s "$OUT/toolbar-1024.png" --out "$EXT/Contents/Resources/icons/toolbar-$s.png" > /dev/null; done
 rm -rf "$OUT/icon.iconset" "$OUT/icon-1024.png" "$OUT/toolbar-1024.png"
 
+# The helper that sends real key presses (app/keys/main.swift). macOS ties its Accessibility
+# permission to the helper's exact code, so it is rebuilt and signed only when its source, the name
+# or the signing identity change: other rebuilds reuse the same signed copy, and the permission stays.
+KEYS="$NAME Keys.app"
+KEYS_HASH="$(cat app/keys/main.swift app/keys/Info.plist brand.json | shasum | cut -c1-12)-$(echo "$SIGN $ARCH" | shasum | cut -c1-8)"
+KEYS_CACHE="$OUT/keys-cache/$KEYS_HASH"
+if [ ! -d "$KEYS_CACHE/$KEYS" ]; then
+  rm -rf "$OUT/keys-cache"
+  mkdir -p "$KEYS_CACHE/$KEYS/Contents/MacOS"
+  TARGETS=()
+  for a in $ARCH; do
+    swiftc -O -target "$a-apple-macos13" -o "$OUT/keys-$a" app/keys/main.swift
+    TARGETS+=("$OUT/keys-$a")
+  done
+  lipo -create "${TARGETS[@]}" -output "$KEYS_CACHE/$KEYS/Contents/MacOS/keys"
+  rm -f "${TARGETS[@]}"
+  fill app/keys/Info.plist "$KEYS_CACHE/$KEYS/Contents/Info.plist"
+  xattr -cr "$KEYS_CACHE/$KEYS"
+  KOPTS=(--force --options runtime)
+  [ "$SIGN" != "-" ] && KOPTS+=(--timestamp)
+  codesign "${KOPTS[@]}" -s "$SIGN" "$KEYS_CACHE/$KEYS"
+fi
+ditto "$KEYS_CACHE/$KEYS" "$APP/Contents/Helpers/$KEYS"
+
 # Copies from synced folders (Desktop, Documents) carry extended attributes that codesign refuses.
 xattr -cr "$APP"
 OPTS=(--force --options runtime)

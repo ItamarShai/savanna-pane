@@ -1,4 +1,5 @@
 // Tool definitions. Names and parameters follow the Claude in Chrome tools so prompts and habits carry over.
+import { textEvents, comboEvents } from './keys.js';
 import { readFileSync, writeFileSync, statSync, realpathSync, mkdirSync } from 'node:fs';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
@@ -7,6 +8,52 @@ import { replBody } from './repl.js';
 import { decodePNG, fillRect, drawRing, drawLine } from './png.js';
 import { encodeGIF } from './gif.js';
 import { siteOf, NO_SITE_TOOLS } from './sites.js';
+
+// Real key presses (see keys.js), when the helper is allowed and Safari would hand them to this tab.
+// Returns null to fall back to the runtime's script-made events. needsField: only into a text field.
+async function realKeys(s, tabId, events, { needsField = false, max = Infinity } = {}) {
+  if (!s || !s.keys || !events || !events.length || events.length / 2 > max) return null;
+  try {
+    if (!(await s.keys.available()) || !(await s.keyTarget(tabId))) return null;
+    let before = await s.op(tabId, 'focusInfo', {});
+    if (needsField && !before.editable) return null;
+    // Safari's idea of its front window can differ from what the extension reports, so first prove
+    // that a key reaches this page: a lone Shift press, harmless wherever it lands. Proven once, a
+    // tab is trusted for 15 seconds.
+    const here = `${s.state.windowId}:${tabId}`;
+    const proven = s.keysProven === here && Date.now() - s.keysProvenAt < 15000;
+    // Inside a frame the top page cannot count keys, so the tab must have been proven already.
+    if (before.frame && !proven) return null;
+    if (!proven) {
+      if (!(await s.keys.send([{ code: 56, down: true, flags: ['shift'] }, { code: 56, down: false }]))) return null;
+      const stop = Date.now() + 800;
+      let seen = false;
+      while (!seen && Date.now() < stop) {
+        await new Promise((r) => setTimeout(r, 40));
+        const now = await s.op(tabId, 'focusInfo', {});
+        if (now.realKeys > before.realKeys) { seen = true; before = now; }
+      }
+      if (!seen) { s.keysProven = ''; return null; }
+      s.keysProven = here;
+    }
+    s.keysProvenAt = Date.now();
+    if (!(await s.keys.send(events))) return null;
+    // Safari delivers the keys a moment after they are sent: wait until the page has had them all
+    // (counted in the top frame; inside a frame, or once the page changes, a short wait instead).
+    const downs = events.filter((e) => e.down).length;
+    const until = Date.now() + 1500 + downs * 15;
+    let info = {};
+    for (;;) {
+      await new Promise((r) => setTimeout(r, before.frame ? 300 : 40));
+      try { info = await s.op(tabId, 'focusInfo', {}); } catch { return {}; }
+      if (!info || info.__navigated || before.frame || info.realKeys === undefined || info.realKeys < before.realKeys) return info || {};
+      if (info.realKeys - before.realKeys >= downs) return info;
+      if (Date.now() > until) return { ...info, missed: downs - (info.realKeys - before.realKeys) };
+    }
+  } catch {
+    return null;
+  }
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (t) => ({ type: 'text', text: t });
@@ -161,6 +208,13 @@ async function computer(s, a) {
     }
     case 'type': {
       const t = need(a, 'text', 'for type');
+      const real = await realKeys(s, tabId, textEvents(t), { needsField: true, max: 400 });
+      if (real) {
+        const tail = /[\n\r]/.test(String(t)) ? await afterAction(s, tabId, {}, { type: 'type' }) : (await s.recordFrame(tabId, { type: 'type' }), '');
+        const n = Array.from(String(t)).length;
+        const lost = real.missed ? ` ${real.missed} key presses had not reached the page after a few seconds; check the field.` : '';
+        return [text(`Typed ${n} of ${n} characters${real.focus ? ` into ${real.focus}` : ''}, as real key presses.${real.value ? ` It now reads "${real.value}".` : ''}${lost}${tail}`)];
+      }
       const r = await s.op(tabId, 'type', { text: String(t) }, { timeout: 60000 });
       const tail = /[\n\r]/.test(String(t)) || r.__navigated ? await afterAction(s, tabId, r, { type: 'type' }) : (await s.recordFrame(tabId, { type: 'type' }), '');
       if (r.__navigated) return [text(`Typed the text.${tail}`)];
@@ -172,6 +226,16 @@ async function computer(s, a) {
       const k = need(a, 'text', 'for key');
       if (/(^|\s)(cmd|ctrl|meta|control|command)\+(=|-|0|\+)(\s|$)/i.test(String(k))) {
         throw new ToolError('Page zoom shortcuts are not supported. Use the zoom action to magnify a region instead.');
+      }
+      const events = comboEvents(k, a.repeat);
+      const real = events && await realKeys(s, tabId, events);
+      if (real) {
+        const tail = await afterAction(s, tabId, {}, { type: 'key' }, { firstWait: 80 });
+        let focus = '';
+        try { focus = (await s.op(tabId, 'focusInfo', {})).focus; } catch {}
+        const rep = a.repeat > 1 ? ` ${a.repeat} times` : '';
+        const lost = real.missed ? ` ${real.missed} key presses had not reached the page after a few seconds.` : '';
+        return [text(`Pressed ${k}${rep}, as real key presses.${focus ? ` Focus is on ${focus}.` : ''}${lost}${tail}`)];
       }
       const r = await s.op(tabId, 'key', { text: String(k), repeat: a.repeat });
       const tail = await afterAction(s, tabId, r, { type: 'key' }, { firstWait: 80 });

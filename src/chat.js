@@ -399,7 +399,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   }
 
   // Works out which page goes with a message, and points the session at the user's tab for it.
-  async function attachPage({ context, front }) {
+  async function attachPage({ context, front, panelTab }) {
     const s = ownSession();
     let page = null, tab = null;
     if (front) {
@@ -414,6 +414,15 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
       tab = safari.pickTab(await transport.allTabs(), page.url, [homeWindow(s)].filter(Boolean));
     }
     if (page && tab) return { page, tabId: s.adopt(tab.windowId, tab).id };
+    // No page to go with the message, but it came from the panel (or the popup) in one of the user's
+    // windows: Claude works in that window too, opening its pages as tabs there, as Claude in Chrome
+    // does, rather than in a window of its own.
+    if (Number.isInteger(panelTab) && transport.tabById) {
+      try {
+        const t = await transport.tabById(panelTab);
+        if (t && t.windowId) return { page: null, tabId: s.adopt(t.windowId, t).id };
+      } catch {}
+    }
     s.leave();
     return { page, tabId: null };
   }
@@ -575,7 +584,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         if (!text) return json(res, 400, { error: 'empty message' });
         if (busy) return json(res, 409, { error: 'Claude is still working on the last message.' });
         try {
-          await send(text, { context: body.context, front: !!body.front });
+          await send(text, { context: body.context, front: !!body.front, panelTab: Number.isInteger(body.panelTab) ? body.panelTab : undefined });
         } catch (e) {
           return json(res, 400, { error: String((e && e.message) || e) });
         }
@@ -628,7 +637,7 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         while (!bridge.connected && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
         if (!bridge.connected) return json(res, 200, { ok: false, code: 'NO_EXTENSION' });
         try {
-          return json(res, 200, { ok: true, ...(await bridge.submit('openPanel', {}, { timeout: 4000 })) });
+          return json(res, 200, { ok: true, ...(await bridge.submit('openPanel', {}, { timeout: 9000 })) });
         } catch (e) {
           return json(res, 200, { ok: false, code: e.code || 'ERROR', error: e.message });
         }

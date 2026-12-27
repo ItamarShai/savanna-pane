@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { decodePNG, encodePNG, resample, fillRect } from '../src/png.js';
 import { encodeGIF } from '../src/gif.js';
 import { replBody } from '../src/repl.js';
+import { textEvents, comboEvents } from '../src/keys.js';
 import { normalizeURL, TOOLS } from '../src/tools.js';
 import { parseArgs } from '../src/cli.js';
 import { handle } from '../src/mcp.js';
@@ -802,4 +803,19 @@ test('tools ask about the site they would work on, and stop when the user says n
   assert.deepEqual(asked, ['no.test', 'no.test']);
   await callTool(s, 'tabs_context_mcp', {}).catch(() => {});
   assert.equal(asked.length, 2, 'listing tabs needs no permission');
+});
+
+test('real key presses: text and combos become key events', () => {
+  const t = textEvents('hé\n');
+  assert.deepEqual(t.map((e) => [e.code, e.down, e.chars]), [[4, true, 'h'], [4, false, 'h'], [0, true, 'é'], [0, false, 'é'], [36, true, '\r'], [36, false, '\r']]);
+  const c = comboEvents('cmd+shift+k Enter', 2);
+  assert.equal(c.length, 8);
+  assert.deepEqual(c[0], { code: 40, down: true, flags: ['cmd', 'shift'], chars: 'k' });
+  assert.deepEqual(c[2], { code: 36, down: true, flags: [], chars: '\r' });
+  assert.deepEqual(comboEvents('ArrowLeft')[0], { code: 123, down: true, flags: [] });
+  // Safari's own menu shortcuts and unknown keys stay with the runtime.
+  assert.equal(comboEvents('cmd+a'), null);
+  assert.equal(comboEvents('ctrl+v'), null);
+  assert.equal(comboEvents('hyper+k'), null);
+  assert.equal(comboEvents('NoSuchKey'), null);
 });

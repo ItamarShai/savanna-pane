@@ -18,6 +18,9 @@ export function pageRuntime(tabId, cfg) {
   try {
     Object.defineProperty(window, '__safariApp', { value: S, configurable: true, enumerable: false, writable: true });
   } catch (e) { window.__safariApp = S; }
+  // Counts real key presses (keys.js), so the engine can wait until Safari has delivered them.
+  S.realKeys = 0;
+  document.addEventListener('keydown', function (ev) { if (ev.isTrusted) S.realKeys++; }, true);
 
   // ---------- job protocol ----------
   S.errStr = function (e) {
@@ -1169,6 +1172,13 @@ export function pageRuntime(tabId, cfg) {
     var after = el.isConnected ? el : (deepActive() || document.body);
     if (after) keyEv(after, 'keyup', info, m);
   }
+  // For real key presses: what has focus, and whether it takes text.
+  S.ops.focusInfo = function () {
+    var act = deepActive();
+    var tag = act && act.tagName;
+    return { realKeys: S.realKeys, frame: tag === 'IFRAME', editable: editable(act) || tag === 'IFRAME', focus: act && act !== document.body ? label(act) : '',
+      value: act && 'value' in act && typeof act.value === 'string' && (act.type || '') !== 'password' ? act.value.slice(0, 200) : '' };
+  };
   S.ops.key = function (a) {
     var notes = [];
     var combos = String(a.text || '').split(/\s+/).filter(Boolean);

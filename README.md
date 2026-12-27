@@ -192,7 +192,8 @@ Environment variables on the server (for Claude Code: `claude mcp add safari -e 
 | `SAFARI_APP_WINDOW_SIZE` | Size of the session window. Default: `1280x900` |
 | `SAFARI_APP_ALLOW_FILE_URLS=1` | Allow `file:` URLs |
 | `SAFARI_APP_INDICATOR=0` | Don't show the "Claude is working here" bar |
-| `SAFARI_APP_TRANSPORT` | How to reach Safari. Today only `applescript` |
+| `SAFARI_APP_TRANSPORT` | How to reach Safari: `extension` (default while the app runs) or `applescript` |
+| `SAFARI_APP_REAL_KEYS=0` | Don't send real key presses. By default, when the app's key helper has Accessibility permission (menu bar icon > Allow Real Key Presses…), `type` and `key` send real key presses to the tab Claude works in, for pages that ignore script-made ones |
 
 ## Troubleshooting
 

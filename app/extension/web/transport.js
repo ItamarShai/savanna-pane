@@ -2,17 +2,21 @@
 // events are fetched by polling, since the panel cannot hold a connection to the app open.
 (() => {
   const tabId = Number((location.hash.match(/tab=(\d+)/) || [])[1]);
+  // Shown in the toolbar button's popup (on pages that cannot hold the panel): Safari sizes the
+  // popup to the page, so give it a panel's size.
+  const popup = /popup/.test(location.hash);
+  if (popup) {
+    const st = document.createElement('style');
+    st.textContent = 'html, body { width: 420px; height: 600px; }';
+    document.documentElement.appendChild(st);
+  }
   // Gives up after a while, so the panel can say what is wrong instead of waiting forever.
   const within = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(what)), ms))]);
-  // Talk to the extension's native half directly; fall back to going through the background script.
+  // Through the background script, which sends one native message at a time: Safari loses answers
+  // when two overlap (this panel's and the job bridge's).
   const relay = async (msg) => {
     const ms = msg.launch === false ? 8000 : 30000;
     const late = '{{SAFARI_APP}} did not answer. Open it from your Applications folder, then close and reopen this panel.';
-    try {
-      if (browser.runtime.sendNativeMessage) return await within(browser.runtime.sendNativeMessage('{{SAFARI_APP_BUNDLE_ID}}', msg), ms, late);
-    } catch (e) {
-      if (String(e && e.message) === late) throw e;
-    }
     return within(browser.runtime.sendMessage({ type: 'native', msg }), ms, late);
   };
   async function api(path, body, { launch = true } = {}) {
@@ -81,9 +85,15 @@
       });
     },
     close() {
+      if (popup) { window.close(); return; }
       window.parent.postMessage({ safariApp: 'close' }, '*');
       try { browser.runtime.sendMessage({ type: 'closePanel', tabId }).catch(() => {}); } catch (e) {}
     },
-    openApp() { relay({ action: 'open' }).catch(() => {}); }
+    openApp() { relay({ action: 'open' }).catch(() => {}); },
+    // The tab this panel is in; in the popup, the front tab of the window it was opened from.
+    panelTab() {
+      if (tabId) return Promise.resolve(tabId);
+      return browser.tabs.query({ active: true, currentWindow: true }).then((t) => (t[0] && t[0].id) || 0).catch(() => 0);
+    }
   };
 })();

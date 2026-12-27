@@ -1,4 +1,5 @@
 // A session owns one Safari window (the "tab group") and the tab IDs handed out for it.
+import { Keys } from './keys.js';
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, unlinkSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -55,6 +56,8 @@ export class Session {
     // The app hosting this server, named in messages about macOS permissions.
     this.hostApp = String(env.SAFARI_APP_HOST_APP || '').slice(0, 60);
     this.job = 0;
+    // Real key presses, when the app's key helper is there and allowed (see keys.js).
+    this.keys = this.transport.name === 'extension' && env.SAFARI_APP_KEYS && env.SAFARI_APP_REAL_KEYS !== '0' ? new Keys(env.SAFARI_APP_KEYS) : null;
     // In the app's chat, ask the user before working on a site for the first time (see sites.js).
     // askSites(site) resolves when allowed and throws when not.
     if (env.SAFARI_APP_ASK_SITES === '1') {
@@ -233,6 +236,15 @@ export class Session {
   }
 
   // ---------- running code in a page ----------
+  // Whether real key presses would reach this tab: it must be the front tab of Safari's front window.
+  async keyTarget(tabId) {
+    if (!this.transport.keyTarget) return false;
+    try {
+      const t = await this.tab(tabId);
+      return !!(await this.transport.keyTarget(this.state.windowId, t.index)).ok;
+    } catch { return false; }
+  }
+
   async raw(t, source, expectCount = 0, opts) {
     try {
       return await this.transport.run(this.state.windowId, t.index, source, expectCount, opts);

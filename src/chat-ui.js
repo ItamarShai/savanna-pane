@@ -388,7 +388,9 @@
     grow();
     var body = { text: t };
     var ready = Promise.resolve();
-    if (pageOn && sidebar) ready = T.getContext().then(function (c) { body.context = c; showPage(c); });
+    // The panel says which tab it is in, so Claude works in that window.
+    if (sidebar && T.panelTab) ready = T.panelTab().then(function (id) { if (id) body.panelTab = id; }).catch(function () {});
+    if (pageOn && sidebar) ready = ready.then(function () { return T.getContext(); }).then(function (c) { body.context = c; showPage(c); });
     else if (pageOn) body.front = true;
     ready.then(function () { return api('/api/send', body); }).then(function () { if (T && T.kick) T.kick(); }).catch(function (err) {
       add(el('div', 'note error', err.message));

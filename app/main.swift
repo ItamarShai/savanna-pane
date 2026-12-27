@@ -80,9 +80,9 @@ final class Engine {
         p.arguments = [script.path, "chat", "--no-open", "--app"]
         p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         var env = environment
-        // Show the Safari window when it opens, then hand focus back to this app.
-        if !testMode { env["SAFARI_APP_SHOW_FOR"] = bundleID }
         env["SAFARI_APP_HOST_APP"] = appName
+        // The helper that sends real key presses (app/keys/main.swift); see src/keys.js.
+        env["SAFARI_APP_KEYS"] = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(appName) Keys.app").path
         if let key = Keychain.get(keyAccount), !key.isEmpty { env["ANTHROPIC_API_KEY"] = key }
         p.environment = env
         let out = Pipe(), input = Pipe()
@@ -244,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         add("Use an API Key…", #selector(askForKey(_:)))
         add("Remove API Key…", #selector(removeKey(_:)))
         add("Allow Screenshots…", #selector(allowScreenshots(_:)))
+        add("Allow Real Key Presses…", #selector(allowKeys(_:)))
         add("Safari Extension Settings…", #selector(showExtension(_:)))
         add("Report a Problem…", #selector(reportProblem(_:)))
         menu.addItem(.separator())
@@ -274,6 +275,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, key.count < 500 else { return }
         if Keychain.set(keyAccount, key) { engine.restart() } else { fail("The key could not be saved in your keychain.") }
+    }
+
+    // Real key presses need Accessibility permission for the key helper. macOS asks, or System
+    // Settings opens at the list, where "\(appName) Keys" is switched on.
+    @objc func allowKeys(_ sender: Any?) {
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(appName) Keys.app")
+        let c = NSWorkspace.OpenConfiguration()
+        c.activates = false
+        c.addsToRecentItems = false
+        c.createsNewApplicationInstance = true
+        c.arguments = ["request"]
+        NSWorkspace.shared.openApplication(at: helper, configuration: c) { _, _ in }
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
     // Says what stopped the panel from opening, with a way to fix it.

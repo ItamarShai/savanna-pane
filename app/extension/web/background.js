@@ -2,7 +2,20 @@
 // app through this script and the extension's native half, because Safari does not let a web page,
 // or a panel inside one, reach the app's local server directly.
 const APP = '{{SAFARI_APP_BUNDLE_ID}}';
-const native = (msg) => browser.runtime.sendNativeMessage(APP, msg);
+// Every native message, from this script and from the panel, goes through one queue, one at a time:
+// Safari loses answers when two native messages overlap. Each has a time limit, since Safari still
+// loses one now and then, and a lost answer must not hold up the queue for long.
+let nativeChain = Promise.resolve();
+const native = (msg, ms) => {
+  const limit = ms || (msg && (msg.action === 'start' || (msg.action === 'api' && msg.launch !== false)) ? 25000 : 4000);
+  const send = () => Promise.race([
+    browser.runtime.sendNativeMessage(APP, msg),
+    new Promise((_, no) => setTimeout(() => no(new Error(`No answer from the app in ${limit / 1000} s.`)), limit))
+  ]);
+  const p = nativeChain.then(send, send);
+  nativeChain = p.catch(() => {});
+  return p;
+};
 // The extension uses Manifest V2 because only there can Safari keep its background page running
 // (persistent: true), which the job bridge needs. These helpers keep the code working under V3 too.
 const toolbarButton = browser.action || browser.browserAction;
@@ -24,16 +37,32 @@ async function openPanel(tabId, reopen, show) {
     if (open) window.__safariAppShow = true;
   }, [tabId, !!reopen, !!show]);
   await injectFile(tabId, 'panel.js');
+  // Safari's own pages accept the script without running it: make sure the panel is really there.
+  const r = await injectFunc(tabId, () => !!window.__safariAppPanel, []);
+  const there = Array.isArray(r) && r.length && (r[0] && r[0].result !== undefined ? r[0].result : r[0]) === true;
+  if (!there) throw new Error('This page cannot hold the panel.');
 }
+// Safari's start page, blank tabs and sites the extension may not use cannot hold a panel (Safari
+// hides their address). There the toolbar button shows the chat in its popup instead, set per tab.
+const isStartPage = (url) => !url || /^(favorites:|about:|safari-resource:|bookmarks:|history:)/i.test(url);
+const POPUP = 'sidebar.html#popup';
+function setPopupFor(tab) {
+  if (!tab || tab.id === undefined) return;
+  try { toolbarButton.setPopup({ tabId: tab.id, popup: isStartPage(tab.url) ? POPUP : '' }); } catch (e) {}
+}
+browser.tabs.onUpdated.addListener((id, change, tab) => { if (change.url !== undefined || change.status) setPopupFor(tab); });
+browser.tabs.onActivated.addListener(({ tabId }) => browser.tabs.get(tabId).then(setPopupFor).catch(() => {}));
+browser.tabs.query({}).then((tabs) => tabs.forEach(setPopupFor)).catch(() => {});
 toolbarButton.onClicked.addListener(async (tab) => {
   // Start the app in the background if it is not running, so the panel finds it ready.
-  native({ action: 'start' }).catch(() => {});
+  native({ action: 'start' }).catch(() => null);
   try {
     await openPanel(tab.id, false);
   } catch (e) {
-    // Safari's own pages (start page, settings, PDFs) cannot hold a panel: it opens once a web
-    // page loads in this tab.
+    // A page that cannot hold the panel after all (a PDF, say): show the popup for this tab, and
+    // the panel once a web page loads here.
     panelTabs.add(tab.id);
+    try { toolbarButton.setPopup({ tabId: tab.id, popup: POPUP }); if (toolbarButton.openPopup) await toolbarButton.openPopup(); } catch (err) {}
   }
 });
 browser.tabs.onUpdated.addListener((tabId, change, tab) => {
@@ -56,14 +85,21 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     if (msg.open) panelTabs.add(sender.tab.id); else panelTabs.delete(sender.tab.id);
     return;
   }
-  if (msg.type === 'native') return native(msg.msg);
+  // The panel's requests to the app: over the direct line when the app is running.
+  if (msg.type === 'native') {
+    const m = msg.msg || {};
+    if (m.action === 'api' && typeof m.path === 'string' && m.path.startsWith('/api/')) {
+      return directCall(m.method === 'POST' ? 'POST' : 'GET', m.path, m.body, 20000).then((r) => r || native(m));
+    }
+    return native(m);
+  }
   if (msg.type === 'getContext') return browser.tabs.sendMessage(msg.tabId, { type: 'collect' });
   if (msg.type === 'closePanel') return browser.tabs.sendMessage(msg.tabId, { type: 'close' });
 });
 
 // ---------- bridge: jobs from the app ----------
 // The app cannot reliably message the extension, so the extension keeps asking it for work. Each
-// request waits up to 25 seconds in the app for a job; results go back the same way. Polling never
+// request is answered at once (see the queue in native()); results go back the same way. Polling never
 // starts the app (launch: false): if it is not running, the loop backs off and tries again.
 // Status codes of every request each tab makes, kept from the moment its page starts loading, for
 // read_network_requests. Keyed by tab id; a tab's list starts over when its top page changes.
@@ -95,6 +131,12 @@ const OPS = {
     const opts = { url: url || 'about:blank', active: active !== false };
     if (Number.isInteger(windowId)) opts.windowId = windowId;
     const tab = await browser.tabs.create(opts);
+    // Claude opens its tabs in the window you chat from: the panel goes with them, so it is there
+    // when you switch to one, as Claude in Chrome's panel is beside its tab group.
+    try {
+      const siblings = await browser.tabs.query({ windowId: tab.windowId });
+      if (siblings.some((t) => t.id !== tab.id && panelTabs.has(t.id))) panelTabs.add(tab.id);
+    } catch (e) {}
     return { tabId: tab.id, windowId: tab.windowId, index: tab.index, url: tab.url || opts.url };
   },
   // Test op (stage 1 spike): tries each way of running code in the page's own (MAIN) world and
@@ -183,6 +225,11 @@ const OPS = {
     const w = await browser.windows.get(windowId);
     return { x: w.left, y: w.top, width: w.width, height: w.height };
   },
+  // The window and place of a tab the panel is in, so Claude can work in that window.
+  async tabById({ tabId }) {
+    const t = await browser.tabs.get(tabId);
+    return { windowId: t.windowId, index: t.index + 1, url: t.url || '', title: t.title || '' };
+  },
   async listTabs({ windowId }) {
     const tabs = await windowTabs(windowId);
     if (!tabs) return null;
@@ -196,7 +243,7 @@ const OPS = {
     return wins.map((w) => {
       const tabs = (w.tabs || []).slice().sort((a, b) => a.index - b.index);
       const cur = tabs.find((t) => t.active);
-      return { windowId: w.id, current: cur ? cur.index + 1 : 1, tabs: tabs.map((t) => ({ index: t.index + 1, url: t.url || '', title: t.title || '' })) };
+      return { windowId: w.id, current: cur ? cur.index + 1 : 1, tabs: tabs.map((t) => ({ index: t.index + 1, url: t.url || '', title: t.title || '', tab: t.id })) };
     });
   },
   async closeTab({ windowId, index }) { await browser.tabs.remove((await tabAt(windowId, index)).id); return true; },
@@ -287,16 +334,27 @@ const OPS = {
   },
   // Opened from the app: the panel in the front window's tab. A page that cannot hold it (Safari's
   // start page, or a site the extension is not allowed on) gets it once a web page loads there.
-  async openPanel() {
-    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+  async openPanel({ windowId, index } = {}) {
+    const [tab] = Number.isInteger(windowId) ? [await tabAt(windowId, index)] : await browser.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab) return { opened: false, reason: 'NO_TAB' };
     try {
+      if (isStartPage(tab.url)) throw new Error('start page');
       await openPanel(tab.id, false, true);
       return { opened: true };
     } catch (e) {
+      // Safari's own pages: the chat is in the toolbar button's popup there. Open it if Safari lets
+      // us; the panel opens by itself once a web page loads in this tab.
       panelTabs.add(tab.id);
-      return { opened: false, pending: true };
+      let popup = false;
+      try { setPopupFor(tab); if (toolbarButton.openPopup) { await toolbarButton.openPopup(); popup = true; } } catch (err) {}
+      return { opened: popup, popup, pending: true };
     }
+  },
+  // Real key presses (see src/keys.js) go to the front tab of Safari's front window: is that this tab?
+  async keyTarget({ windowId, index }) {
+    const w = await browser.windows.getLastFocused();
+    const t = await tabAt(windowId, index);
+    return { ok: !!(w && w.id === windowId && t.active) };
   },
   async ping() { const m = browser.runtime.getManifest(); return { pong: true, version: m.version, manifest: m.manifest_version }; }
 };
@@ -390,11 +448,39 @@ async function registerHooks() {
 registerHooks();
 // Safari now and then loses the answer to a native message; without a time limit the caller
 // (the job loop above all) would wait for it forever.
-const api = async (method, path, body, ms = 10000) => {
-  const r = await Promise.race([
-    native({ action: 'api', method, path, body, launch: false }),
-    sleep(ms).then(() => { throw new Error(`No answer from the app in ${ms / 1000} s.`); })
-  ]);
+// The direct line: the background script may call the app's server on this Mac itself, which is
+// faster and, unlike native messages, never loses answers. The native half says where the server
+// is; if a direct call fails (the app restarted, say), the next calls ask again and use native
+// messages meanwhile.
+let direct = null, directAsked = 0;
+async function directServer() {
+  if (direct) return direct;
+  if (Date.now() - directAsked < 3000) return null;
+  directAsked = Date.now();
+  try {
+    const r = await native({ action: 'server' }, 3000);
+    if (r && r.port && r.token) direct = { port: r.port, token: r.token };
+  } catch (e) {}
+  return direct;
+}
+async function directCall(method, path, body, ms) {
+  const d = await directServer();
+  if (!d) return null;
+  try {
+    const res = await fetch(`http://127.0.0.1:${d.port}${path}`, {
+      method, headers: { 'x-chat-token': d.token, 'content-type': 'application/json' },
+      body: method === 'POST' ? JSON.stringify(body || {}) : undefined, signal: AbortSignal.timeout(ms)
+    });
+    if (res.status === 403) { direct = null; return null; }
+    return { status: res.status, body: await res.text() };
+  } catch (e) {
+    if (!(e && e.name === 'TimeoutError')) direct = null;
+    if (e && e.name === 'TimeoutError') throw new Error(`No answer from the app in ${ms / 1000} s.`);
+    return null;
+  }
+}
+const api = async (method, path, body, ms = 4000) => {
+  const r = (await directCall(method, path, body, ms)) || await native({ action: 'api', method, path, body, launch: false }, ms);
   if (!r || r.error) throw new Error((r && r.error) || 'The app did not answer.');
   if (r.status !== 200) throw new Error(`The app answered ${r.status}.`);
   return r.body ? JSON.parse(r.body) : {};
@@ -447,7 +533,7 @@ async function whoAmI() {
   } catch (e) {}
   return {
     version: browser.runtime.getManifest().version, manifest: browser.runtime.getManifest().manifest_version,
-    ops: Object.keys(OPS), boot, instance, windows, focusedAt, errors: bridgeErrors
+    ops: Object.keys(OPS), boot, instance, windows, focusedAt, errors: bridgeErrors, direct: !!direct
   };
 }
 // Window changes are reported at once, not on the next poll (which can be 25 s away).
@@ -480,8 +566,14 @@ async function pollJobs() {
       // Short polls: Safari sometimes loses the answer to a native request, and this loop then waits
       // for its time limit before asking again, so a long poll would let jobs stall for half a minute.
       // The same limit ends a poll that a sleep of the Mac cut off.
-      const { job } = await api('GET', `/api/bridge/next?wait=10000&info=${await info()}`, undefined, 12500);
+      // Polls answer at once (they share the queue with the panel's requests, so they must not wait
+      // in the app); between empty ones the loop rests briefly.
+      // Over the direct line a poll waits in the app for a job. Over native messages it is answered
+      // at once (it shares their queue with the panel), and the loop rests briefly between polls.
+      const long = !!direct;
+      const { job } = await api('GET', `/api/bridge/next?wait=${long ? 8000 : 1}&info=${await info()}`, undefined, long ? 10000 : 3000);
       failures = 0;
+      if (!job && !long) await sleep(300);
       // A job can come twice if its acknowledgement was slow; run it once.
       if (job && !seenJobs.has(job.id)) {
         seenJobs.add(job.id);
