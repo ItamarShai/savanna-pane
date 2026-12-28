@@ -41,5 +41,6 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ItamarShai/savanna-pane.git"
-  }
+  },
+  "funding": "https://github.com/sponsors/ItamarShai"
 }

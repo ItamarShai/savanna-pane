@@ -11,6 +11,8 @@ export const SAFARI_APP = Object.freeze({
   bundleId: String(raw.bundleId),
   repository: String(raw.repository || ''),
   homepage: String(raw.homepage || ''),
+  // Where people can support the project (GitHub Sponsors), or ''.
+  sponsor: String(raw.sponsor || ''),
   basedOn: Object.freeze({ ...(raw.basedOn || {}) })
 });
 
@@ -19,6 +21,7 @@ export function fillBrand(text, app = SAFARI_APP) {
   return String(text)
     .replaceAll('{{SAFARI_APP_BUNDLE_ID}}', app.bundleId)
     .replaceAll('{{SAFARI_APP_REPOSITORY}}', app.repository)
+    .replaceAll('{{SAFARI_APP_SPONSOR}}', app.sponsor || '')
     .replaceAll('{{SAFARI_APP_ID}}', app.id)
     .replaceAll('{{SAFARI_APP}}', app.name);
 }

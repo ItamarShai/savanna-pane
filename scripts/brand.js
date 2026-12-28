@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Keeps the app's name in one place.
-//   node scripts/brand.js          copy brand.json into package.json, README.md and THIRD_PARTY_NOTICES.md
+//   node scripts/brand.js          copy brand.json into package.json, README.md, THIRD_PARTY_NOTICES.md
+//                                  and .github/FUNDING.yml (GitHub's Sponsor button)
 //   node scripts/brand.js --fill <in> [<out>]  fill {{SAFARI_APP…}} placeholders (the build uses this)
 //   node scripts/brand.js --get <field>        print one brand.json field (name, id, bundleId…)
 //   node scripts/brand.js --check  fail if the name, or the original project's names, appear in code
@@ -26,7 +27,8 @@ export function packageFields(b = brand) {
     name: b.id,
     bin: { [b.id]: BIN },
     ...(b.repository ? { repository: { type: 'git', url: `git+${b.repository.replace(/\.git$/, '')}.git` } } : {}),
-    ...(b.homepage ? { homepage: b.homepage } : {})
+    ...(b.homepage ? { homepage: b.homepage } : {}),
+    ...(b.sponsor ? { funding: b.sponsor } : {})
   };
 }
 
@@ -34,6 +36,7 @@ export function syncPackage(pkg, b = brand) {
   const out = { ...pkg, ...packageFields(b) };
   if (!b.repository) delete out.repository;
   if (!b.homepage) delete out.homepage;
+  if (!b.sponsor) delete out.funding;
   out.files = [...new Set([...(pkg.files || []), 'brand.json'])];
   return out;
 }
@@ -61,6 +64,14 @@ export async function renderDocs(b = brand) {
   return DOCS.map(([src, dest]) => [dest, fillBrand(readFileSync(join(ROOT, src), 'utf8'), app)]);
 }
 
+// GitHub's Sponsor button reads .github/FUNDING.yml: a GitHub Sponsors account, or any other link.
+export function fundingYml(b = brand) {
+  if (!b.sponsor) return '';
+  const gh = b.sponsor.match(/github\.com\/sponsors\/([\w-]+)/);
+  return `# Generated from brand.json by npm run brand.\n${gh ? `github: [${gh[1]}]` : `custom: [${JSON.stringify(b.sponsor)}]`}\n`;
+}
+const FUNDING = '.github/FUNDING.yml';
+
 function repoFiles() {
   const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' });
   return out.split('\0').filter(Boolean);
@@ -82,7 +93,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (process.argv.includes('--check')) {
     const problems = findStrays(repoFiles(), (f) => { try { return readFileSync(join(ROOT, f), 'utf8'); } catch { return ''; } });
     if (JSON.stringify(synced) !== JSON.stringify(pkg)) problems.unshift('package.json is out of step with brand.json: run npm run brand');
-    for (const [dest, text] of await renderDocs()) {
+    for (const [dest, text] of [...await renderDocs(), [FUNDING, fundingYml()]]) {
       let now = '';
       try { now = readFileSync(join(ROOT, dest), 'utf8'); } catch {}
       if (now !== text) problems.unshift(`${dest} is out of step with its template: run npm run brand`);
@@ -95,6 +106,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   } else {
     writeFileSync(pkgPath, JSON.stringify(synced, null, 2) + '\n');
     for (const [dest, text] of await renderDocs()) writeFileSync(join(ROOT, dest), text);
+    const funding = fundingYml();
+    if (funding) writeFileSync(join(ROOT, FUNDING), funding);
     console.log(`package.json now uses "${brand.id}" (${brand.name}).`);
   }
 }

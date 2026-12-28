@@ -1,10 +1,11 @@
 {
-  "_readme": "The one place the app's name is defined. Code refers to it only as SAFARI_APP (src/brand.js), and templates use {{SAFARI_APP}}, {{SAFARI_APP_ID}}, {{SAFARI_APP_BUNDLE_ID}} and {{SAFARI_APP_REPOSITORY}}. After changing anything here, run: npm run brand",
+  "_readme": "The one place the app's name is defined. Code refers to it only as SAFARI_APP (src/brand.js), and templates use {{SAFARI_APP}}, {{SAFARI_APP_ID}}, {{SAFARI_APP_BUNDLE_ID}}, {{SAFARI_APP_REPOSITORY}} and {{SAFARI_APP_SPONSOR}}. After changing anything here, run: npm run brand",
   "name": "Savanna Pane",
   "id": "savanna-pane",
   "bundleId": "com.savannapane.app",
   "repository": "https://github.com/ItamarShai/savanna-pane",
   "homepage": "",
+  "sponsor": "https://github.com/sponsors/ItamarShai",
   "basedOn": {
     "name": "safari-mcp",
     "author": "Philip Glenn",
