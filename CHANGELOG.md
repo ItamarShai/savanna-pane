@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 (beta)
+
+- **Setup page:** the first step ("Allow unsigned extensions") no longer ticks itself off before it's done. Safari reports the extension as off even while it hides it, so on a fresh Mac the step was skipped.
+- **Managed Macs:** the setup page and README now say that on a Mac managed by an organization, Safari may hide extensions that aren't signed by Apple.
+
 ## 0.8.0 (beta): the first Savanna Pane release
 
 This project is a fork of [safari-mcp](https://github.com/philipvox/safari-mcp) by Philip Glenn. Entries below this section are the original project's history.
