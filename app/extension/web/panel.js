@@ -54,14 +54,21 @@
   document.documentElement.appendChild(host);
 
   // Docking: narrow the page by the panel's width so the panel sits beside it instead of covering
-  // it. The page's own inline values are put back when the panel closes. Fixed-position parts of
-  // some pages (headers, chat bubbles) may still reach under the panel.
+  // it. The margins pin the narrowed page to the left: on right-to-left pages (Hebrew, Arabic) CSS
+  // would otherwise put it on the right, under the panel. The page's own inline values are put back
+  // when the panel closes. Fixed-position parts of some pages (headers, chat bubbles) may still reach
+  // under the panel.
   const html = document.documentElement;
-  const saved = { width: html.style.getPropertyValue('width'), widthP: html.style.getPropertyPriority('width') };
+  const docked = { 'width': null, 'margin-left': '0', 'margin-right': 'auto' };
+  const saved = {};
+  for (const p in docked) saved[p] = [html.style.getPropertyValue(p), html.style.getPropertyPriority(p)];
   const dock = (on) => {
-    if (on && window.innerWidth > width + 320) html.style.setProperty('width', 'calc(100% - ' + width + 'px)', 'important');
-    else if (saved.width) html.style.setProperty('width', saved.width, saved.widthP);
-    else html.style.removeProperty('width');
+    docked.width = 'calc(100% - ' + width + 'px)';
+    for (const p in docked) {
+      if (on && window.innerWidth > width + 320) html.style.setProperty(p, docked[p], 'important');
+      else if (saved[p][0]) html.style.setProperty(p, saved[p][0], saved[p][1]);
+      else html.style.removeProperty(p);
+    }
   };
 
   // The page's address, title, highlighted text and main text, read fresh each time.
