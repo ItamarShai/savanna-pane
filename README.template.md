@@ -14,7 +14,7 @@
   <a href="#install">Install</a> · <a href="#faq">FAQ</a> · <a href="#support">Support</a></p>
 </div>
 
-<!-- Screenshot of the panel beside a page, light and dark, goes here (docs/panel-light.png, docs/panel-dark.png). -->
+<p align="center"><img src="docs/panel.png" width="900" alt="The {{SAFARI_APP}} side panel in Safari, beside a Wikipedia article, with a three-point summary of the page"></p>
 
 {{SAFARI_APP}} brings the Claude in Chrome experience to Safari as closely as Safari allows. It is free,
 open source and independent: not made or endorsed by Anthropic or Apple. It's built on
