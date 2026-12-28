@@ -6,7 +6,7 @@
 #   NOTARY_PROFILE=name   notarize the app and the disk image with Apple and staple the tickets, so they
 #                         open without warnings. Make the profile once with:
 #                         xcrun notarytool store-credentials <name> --apple-id <id> --team-id <team>
-# Writes <BUILD_DIR>/<name>-<version>.dmg.
+# Writes <BUILD_DIR>/<name with dashes>-<version>.dmg (no spaces, so download links stay clean).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NODE="${NODE_BINARY:-$(command -v node)}"
@@ -47,7 +47,7 @@ $NAME lives in the menu bar. Choose Setup Guide there to see the setup page agai
 EOF
 fi
 
-DMG="$OUT/$NAME-$VERSION.dmg"
+DMG="$OUT/${NAME// /-}-$VERSION.dmg"
 rm -f "$DMG"
 hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 if [ -n "${SIGN_ID:-}" ]; then codesign --force --timestamp -s "$SIGN_ID" "$DMG"; fi

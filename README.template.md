@@ -41,10 +41,10 @@ open source and independent: not made or endorsed by Anthropic or Apple. It's bu
 
 ## Install
 
-**Requirements:** a Mac with macOS 13 or newer, Safari, and a Claude account (Pro or Max) or an Anthropic
+**Requirements:** a Mac with Apple silicon and macOS 13 or newer, Safari, and a Claude account (Pro or Max) or an Anthropic
 API key.
 
-1. **Download** the latest `{{SAFARI_APP}}-<version>.dmg` from [Releases]({{SAFARI_APP_REPOSITORY}}/releases/latest),
+1. **Download** the latest `.dmg` from [Releases]({{SAFARI_APP_REPOSITORY}}/releases/latest),
    open it and drag {{SAFARI_APP}} to Applications.
 2. **Open it.** Because the app isn't signed yet, macOS stops it the first time. Open System Settings ›
    Privacy & Security, scroll down and click **Open Anyway** next to {{SAFARI_APP}}.

@@ -1,15 +1,18 @@
 # Changelog
 
-## Unreleased (this fork)
+## 0.8.0 (beta): the first Savanna Pane release
 
 This project is a fork of [safari-mcp](https://github.com/philipvox/safari-mcp) by Philip Glenn. Entries below this section are the original project's history.
 
-- New name, defined only in `brand.json`. Code refers to the app as `SAFARI_APP`; plists, the extension, the README and the notices are filled from `brand.json` by the build and by `npm run brand`. `npm test` fails if the name appears anywhere else in code.
-- Environment variables are now `SAFARI_APP_*` (were `SAFARI_MCP_*`). The command file is `bin/safari-app.js`.
-- The engine reaches Safari through a transport interface (`src/transport.js`), the groundwork for driving Safari through the extension. Choose one with `SAFARI_APP_TRANSPORT` (only `applescript` for now).
-- The command line accepts `--createIfEmpty true` and `--createIfEmpty false` as well as the bare flag.
-- The app checks for updates only when `brand.json` names this fork's own repository.
-- The build clears extended attributes before signing, so it works from synced folders such as the Desktop.
+- **The side panel is the product.** Click the toolbar button and Claude docks on the right of the page, resizable, and stays as you browse. On the Start Page and blank tabs it opens as a popup. Past chats are listed in the panel.
+- **Claude works in your window.** Pages it opens are tabs beside yours, with the panel next to them.
+- **Ask before acting on a site.** The panel asks before Claude works on a new site: this chat, always, or not at all.
+- **Everything goes through the Safari extension.** No more "Allow JavaScript from Apple Events". iframes, page globals, status codes for requests made while a page loads, and screenshots all work through the extension. It talks to the app directly, which is faster and no longer loses answers.
+- **Real key presses** (optional): a small helper sends typing and key combos as real key presses, for sites that ignore scripted ones.
+- **Menu bar app.** No Dock icon and no windows. The toolbar button starts the app if it isn't running.
+- **First run in Safari.** A setup page walks through Safari's settings and ticks each step off, ending with the panel open. Setup Guide in the menu bar brings it back.
+- **Add to Claude Code** from the menu bar, and a DMG package (`app/package.sh`).
+- **New name and look:** Savanna Pane, with its own icon and colours. The name is defined only in `brand.json`.
 
 ## 0.7.4 (beta)
 
