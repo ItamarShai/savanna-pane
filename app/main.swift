@@ -69,6 +69,7 @@ final class Engine {
     var onURL: ((URL) -> Void)?
     var onFailure: ((String) -> Void)?
     var onAskKey: (() -> Void)?
+    var onShowExtension: (() -> Void)?
 
     func start() {
         stopping = false
@@ -117,6 +118,7 @@ final class Engine {
                 onURL?(url)
             }
             if line == "Ask for an API key" { onAskKey?() }
+            if line == "Show extension settings" { onShowExtension?() }
         }
     }
 
@@ -194,10 +196,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             self?.web.load(URLRequest(url: url))
             if !testMode { ServerFile.write(url) }
             if testMode, let path = environment["SAFARI_APP_URL_FILE"] { try? url.absoluteString.write(toFile: path, atomically: true, encoding: .utf8) }
-            if self?.panelWanted == true { self?.panelWanted = false; self?.openSafariPanel() }
+            if self?.panelWanted == true { self?.panelWanted = false; self?.openPanelOrSetup() }
         }
         engine.onFailure = { [weak self] text in self?.fail(text) }
         engine.onAskKey = { [weak self] in self?.askForKey() }
+        engine.onShowExtension = { [weak self] in self?.showExtension(nil) }
         engine.start()
 
         // The window is only for the build's own checks. Everyone else gets the Safari panel, with
@@ -207,7 +210,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         } else {
             buildStatusItem()
             if !startHidden { panelWanted = true }
+            // Tell the engine how the extension stands, for the welcome page's checklist.
+            Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.reportExtension() }
         }
+    }
+
+    // How Safari sees the extension: missing (not listed, usually because unsigned extensions aren't
+    // allowed), off, or on.
+    func extensionState(_ done: @escaping (String) -> Void) {
+        SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: bundleID + ".extension") { state, error in
+            let s = error != nil || state == nil ? "missing" : (state!.isEnabled ? "on" : "off")
+            DispatchQueue.main.async { done(s) }
+        }
+    }
+    func reportExtension() {
+        guard let chat = chatURL, let port = chat.port, let token = chatToken(chat),
+              let url = URL(string: "http://127.0.0.1:\(port)/api/setup") else { return }
+        extensionState { s in
+            var r = URLRequest(url: url)
+            r.httpMethod = "POST"
+            r.timeoutInterval = 5
+            r.setValue(token, forHTTPHeaderField: "x-chat-token")
+            r.setValue("application/json", forHTTPHeaderField: "content-type")
+            r.httpBody = Data("{\"extension\":\"\(s)\"}".utf8)
+            URLSession.shared.dataTask(with: r).resume()
+        }
+    }
+
+    // Opening the app: the panel if the extension is on, otherwise the setup checklist in Safari.
+    func openPanelOrSetup() {
+        extensionState { [weak self] s in
+            if s == "on" { self?.openSafariPanel() } else { self?.openWelcome(nil) }
+        }
+    }
+
+    // The first-run checklist, a page the engine serves, opened in Safari: it walks through allowing
+    // the extension, turning it on and opening the panel, and ticks each step off as it happens.
+    @objc func openWelcome(_ sender: Any?) {
+        guard let chat = chatURL, let port = chat.port, let url = URL(string: "http://127.0.0.1:\(port)/welcome"),
+              let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else { panelWanted = true; return }
+        reportExtension()
+        let c = NSWorkspace.OpenConfiguration()
+        c.activates = true
+        c.addsToRecentItems = false
+        NSWorkspace.shared.open([url], withApplicationAt: safari, configuration: c) { _, _ in }
+    }
+
+    // Registers the engine's MCP server with Claude Code (`claude mcp add`), so Claude Code sessions
+    // can use Safari too.
+    @objc func addToClaudeCode(_ sender: Any?) {
+        guard let res = Bundle.main.resourceURL else { return }
+        let p = Process()
+        p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/node")
+        p.arguments = [res.appendingPathComponent("engine/bin/safari-app.js").path, "install", "--scope", "user"]
+        var env = environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        env["PATH"] = ["\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        p.environment = env
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        p.terminationHandler = { proc in
+            let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert()
+                if proc.terminationStatus == 0 {
+                    a.messageText = "Added to Claude Code"
+                    a.informativeText = "Start a new Claude Code session and ask it to do something in Safari."
+                } else if text.contains("already exists") {
+                    a.messageText = "Already in Claude Code"
+                    a.informativeText = "Claude Code already has a server named safari. To replace it, run: claude mcp remove safari --scope user, then choose this again."
+                } else if text.contains("was not found") {
+                    a.messageText = "Claude Code isn't installed"
+                    a.informativeText = "Open the side panel in Safari to install it, then choose this again."
+                } else {
+                    a.messageText = "Couldn't add it to Claude Code"
+                    a.informativeText = String(text.suffix(600))
+                }
+                a.runModal()
+            }
+        }
+        do { try p.run() } catch { fail("Couldn't run the installer: \(error.localizedDescription)") }
     }
 
     // The app is plumbing for the Safari panel: closing its window keeps it running for the panel.
@@ -216,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // Opening the app again (Dock, Finder, Spotlight) opens the Safari panel, unless this window is
     // already up (during setup, say).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !testMode { openSafariPanel() }
+        if !testMode { openPanelOrSetup() }
         return false
     }
 
@@ -240,12 +324,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             menu.addItem(m)
         }
         add("Open Side Panel in Safari", #selector(openSafariPanel(_:)))
+        add("Setup Guide…", #selector(openWelcome(_:)))
         menu.addItem(.separator())
         add("Use an API Key…", #selector(askForKey(_:)))
         add("Remove API Key…", #selector(removeKey(_:)))
         add("Allow Screenshots…", #selector(allowScreenshots(_:)))
         add("Allow Real Key Presses…", #selector(allowKeys(_:)))
         add("Safari Extension Settings…", #selector(showExtension(_:)))
+        add("Add to Claude Code…", #selector(addToClaudeCode(_:)))
         add("Report a Problem…", #selector(reportProblem(_:)))
         menu.addItem(.separator())
         add("About \(appName)", #selector(about(_:)))
@@ -292,19 +378,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // Says what stopped the panel from opening, with a way to fix it.
     func panelProblem(_ code: String) {
+        // Setup isn't finished: the checklist in Safari says what's left.
+        if code == "NO_EXTENSION" { openWelcome(nil); return }
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
-        if code == "NO_EXTENSION" {
-            a.messageText = "Turn on the \(appName) Safari extension"
-            a.informativeText = "In Safari's Settings, click Extensions and tick \(appName). If it is not listed, turn on Developer > Allow unsigned extensions first."
-            a.addButton(withTitle: "Open Safari Settings")
-            a.addButton(withTitle: "Not Now")
-            if a.runModal() == .alertFirstButtonReturn { showExtension(nil) }
-        } else {
-            a.messageText = "Safari did not answer"
-            a.informativeText = "Click the \(appName) button in Safari's toolbar on any web page to open the side panel. If Safari seems stuck, quit it and open it again."
-            a.runModal()
-        }
+        a.messageText = "Safari did not answer"
+        a.informativeText = "Click the \(appName) button in Safari's toolbar on any web page to open the side panel. If Safari seems stuck, quit it and open it again."
+        a.runModal()
     }
 
     // Brings Safari forward (starting it if needed) and has the extension show the side panel in the

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="safari-app-home" content="welcome">
+<title>Set up {{SAFARI_APP}}</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #faf5ee; --text: #232d37; --muted: #6d675f; --line: #232d3722; --card: #fffdf9; --soft: #f1e6d7;
+    --accent: #c85a32; --accent-text: #fff; --done: #3f7d4e;
+    --serif: Charter, "Iowan Old Style", Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1d242c; --text: #f5ece1; --muted: #b3aa9e; --line: #f5ece124; --card: #27303a; --soft: #141a20; --accent: #e69e43; --accent-text: #232d37; --done: #8cc79a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 var(--sans); }
+  main { max-width: 640px; margin: 0 auto; padding: 56px 28px 80px; }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
+  .brand svg { width: 44px; height: 44px; color: var(--accent); }
+  h1 { font: 500 32px/1.15 var(--serif); margin: 0; }
+  .lead { color: var(--muted); margin: 0 0 28px; }
+  ol { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+  li { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px 16px 56px; position: relative; }
+  li::before { content: attr(data-n); position: absolute; left: 16px; top: 15px; width: 26px; height: 26px; border-radius: 50%;
+    border: 1.5px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
+  li.done::before { content: "✓"; background: var(--done); border-color: var(--done); color: var(--bg); font-weight: 700; }
+  li.current { border-color: var(--accent); }
+  li.done { opacity: .72; }
+  li h2 { font: 600 16px/1.35 var(--sans); margin: 0 0 4px; }
+  li p { margin: 4px 0 0; color: var(--muted); font-size: 14.5px; }
+  li.done p, li.done .actions { display: none; }
+  kbd { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); border-radius: 5px; padding: 1px 6px; }
+  b { color: var(--text); font-weight: 600; }
+  .actions { margin-top: 10px; }
+  button { font: 500 14px var(--sans); border: 0; border-radius: 9px; padding: 8px 14px; background: var(--accent); color: var(--accent-text); cursor: pointer; }
+  .finish { margin-top: 28px; padding: 18px 20px; border-radius: 14px; background: var(--soft); }
+  .finish h2 { font: 500 22px/1.2 var(--serif); margin: 0 0 6px; }
+  .finish p { margin: 6px 0 0; color: var(--muted); }
+  .tip { margin-top: 24px; font-size: 14px; color: var(--muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M6.5 28.5V14a9.5 9.5 0 0 1 19 0v14.5z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="M15.2 27.3c.3-3 .4-5.6.3-8.2l-4.2-2.6.8-.9 3.6 2.2-1.4-2.6 1-.4 1.4 2.8 1.4-2.8 1 .4-1.4 2.6 3.6-2.2.8.9-4.2 2.6c-.1 2.6 0 5.2.3 8.2z" fill="currentColor"/>
+      <ellipse cx="16" cy="15" rx="7.5" ry="1.9" fill="currentColor"/>
+      <ellipse cx="16" cy="13.7" rx="4.6" ry="1.5" fill="currentColor"/>
+    </svg>
+    <h1>Set up {{SAFARI_APP}}</h1>
+  </div>
+  <p class="lead">Three steps in Safari, and Claude is in a side panel next to every page. Each step ticks
+    itself off when it's done.</p>
+
+  <ol>
+    <li id="s-unsigned" data-n="1">
+      <h2>Let Safari run {{SAFARI_APP}}'s extension</h2>
+      <p>Open Safari Settings (<kbd>⌘</kbd> <kbd>,</kbd>). In <b>Advanced</b>, tick <b>Show features for web
+        developers</b>. Then in <b>Developer</b>, tick <b>Allow unsigned extensions</b> and confirm with your
+        password.</p>
+      <p>{{SAFARI_APP}} isn't signed by Apple yet, which is why this is needed. Safari forgets it when it
+        quits, so you may see this step again.</p>
+    </li>
+    <li id="s-enable" data-n="2">
+      <h2>Turn on the extension</h2>
+      <p>In Safari Settings, click <b>Extensions</b> and tick <b>{{SAFARI_APP}}</b>.</p>
+      <div class="actions"><button id="open-ext" type="button">Show it in Safari Settings</button></div>
+    </li>
+    <li id="s-panel" data-n="3">
+      <h2>Open the panel here</h2>
+      <p>Click the {{SAFARI_APP}} button in Safari's toolbar (the arch with a tree), then choose <b>Always
+        Allow on This Website</b> if Safari asks.</p>
+      <p>Don't see the button? Choose View › Customize Toolbar and drag it in.</p>
+    </li>
+  </ol>
+
+  <div class="finish" id="finish" hidden>
+    <h2>You're set</h2>
+    <p>The panel is open on the right. If it asks you to sign in, use your Claude account there. Then try
+      "Find a good ramen place near me", or open any page and ask about it.</p>
+    <p>On each new site, Safari asks whether {{SAFARI_APP}} may work there, and the panel asks before Claude
+      acts. To skip Safari's question, set <b>Other Websites</b> to <b>Allow</b> in Safari Settings ›
+      Websites › {{SAFARI_APP}}.</p>
+  </div>
+
+  <p class="tip" id="tip">You can come back to this page any time from the {{SAFARI_APP}} icon in the menu bar,
+    with Setup Guide.</p>
+</main>
+<script src="/welcome.js"></script>
+</body>
+</html>

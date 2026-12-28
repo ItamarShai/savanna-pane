@@ -33,6 +33,9 @@ export function newerVersion(a, b) {
 const BIN = fileURLToPath(new URL('../bin/safari-app.js', import.meta.url));
 const PAGE = fileURLToPath(new URL('./chat.html', import.meta.url));
 const UI = fileURLToPath(new URL('./chat-ui.js', import.meta.url));
+// The first-run checklist the app opens in Safari (see welcome.html).
+const WELCOME = fileURLToPath(new URL('./welcome.html', import.meta.url));
+const WELCOME_JS = fileURLToPath(new URL('./welcome.js', import.meta.url));
 
 export const CHAT_PROMPT = [
   'You are Claude, chatting with the user in a panel beside a Safari window that you control through the safari tools.',
@@ -509,6 +512,9 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
 
   // Jobs for the Safari extension, which polls for them through its native half (see bridge.js).
   const bridge = new BridgeHub();
+  // What the app last saw of its Safari extension: missing (Safari doesn't list it, usually because
+  // unsigned extensions aren't allowed), off, or on. The welcome page shows setup from it.
+  let extensionState = 'unknown';
 
   const server = createServer(async (req, res) => {
     const addr = server.address();
@@ -519,6 +525,29 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
     if (okHost && req.method === 'GET' && url.pathname === '/ui.js') {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(fillBrand(readFileSync(UI, 'utf8')));
+    }
+    // The welcome page: no token, as Safari opens it by address. It can only read how setup stands
+    // and ask the app to show the extension in Safari's settings.
+    if (okHost && app && req.method === 'GET' && url.pathname === '/welcome') {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+        // The panel is a frame from the extension, so the page allows it.
+        'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-src safari-web-extension:"
+      });
+      return res.end(fillBrand(readFileSync(WELCOME, 'utf8')));
+    }
+    if (okHost && app && req.method === 'GET' && url.pathname === '/welcome.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(readFileSync(WELCOME_JS, 'utf8'));
+    }
+    if (okHost && app && req.method === 'GET' && url.pathname === '/welcome/state') {
+      return json(res, 200, { extension: extensionState, connected: bridge.connected });
+    }
+    if (okHost && app && req.method === 'POST' && url.pathname === '/welcome/action') {
+      // Only the welcome page itself, not another site posting here.
+      if (req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'forbidden' });
+      console.log('Show extension settings');
+      return json(res, 200, { ok: true });
     }
     const given = req.headers['x-chat-token'] || url.searchParams.get('t');
     if (!okHost || given !== token) return json(res, 403, { error: 'forbidden' });
@@ -644,6 +673,10 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
       }
       // The panel's "Use an API key": the app asks for it in a small dialog of its own (it reads this
       // line from the engine), so the key goes straight to the keychain, never through a page.
+      if (app && url.pathname === '/api/setup') {
+        if (['missing', 'off', 'on'].includes(body.extension)) extensionState = body.extension;
+        return json(res, 200, { ok: true, connected: bridge.connected });
+      }
       if (app && url.pathname === '/api/ask-key') { console.log('Ask for an API key'); return json(res, 200, { ok: true }); }
       if (app && url.pathname === '/api/install') { installClaude(); return json(res, 200, { ok: true }); }
       if (app && url.pathname === '/api/safari-check') return json(res, 200, await safariCheck());
