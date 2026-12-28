@@ -819,3 +819,14 @@ test('real key presses: text and combos become key events', () => {
   assert.equal(comboEvents('hyper+k'), null);
   assert.equal(comboEvents('NoSuchKey'), null);
 });
+
+// The chat page's Markdown renderer lives inside a browser script, so it is pulled out by its markers.
+test('chat Markdown: tables render as tables, with alignment and escaped pipes', async () => {
+  const { readFileSync } = await import('node:fs');
+  const s = readFileSync(new URL('../src/chat-ui.js', import.meta.url), 'utf8');
+  const render = new Function(s.slice(s.indexOf('  function esc('), s.indexOf('  // ----- smooth reveal')) + '; return render;')();
+  const html = render('Deadlines\n\n| Task | Due |\n|---|--:|\n| 07 **part** | 3.1 |\n| a \\| b | <x> |\nafter\n\n| not | a table |');
+  assert.equal(html, '<p>Deadlines</p><div class="table"><table><thead><tr><th>Task</th><th style="text-align:right">Due</th></tr></thead>' +
+    '<tbody><tr><td>07 <strong>part</strong></td><td style="text-align:right">3.1</td></tr><tr><td>a | b</td><td style="text-align:right">&lt;x&gt;</td></tr></tbody></table></div>' +
+    '<p>after</p><p>| not | a table |</p>');
+});

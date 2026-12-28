@@ -30,6 +30,10 @@
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   }
+  // A table row's cells, without the outer pipes; "\|" stays in the cell as a pipe.
+  function cells(l) {
+    return l.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map(function (c) { return c.replace(/\\\|/g, '|').trim(); });
+  }
   function render(md) {
     var out = [], lines = md.split('\n'), i = 0, para = [], list = null;
     function flush() {
@@ -47,6 +51,19 @@
       }
       var m;
       if (!line.trim()) { flush(); continue; }
+      // A table: a row of cells, then a line of dashes, then more rows. It scrolls sideways when wide.
+      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+        flush();
+        var aligns = cells(lines[i + 1]).map(function (c) { return /^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : ''; });
+        var row = function (tag, l) {
+          return '<tr>' + cells(l).map(function (c, k) { return '<' + tag + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' + inline(c) + '</' + tag + '>'; }).join('') + '</tr>';
+        };
+        var head = row('th', line), body = [];
+        for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) body.push(row('td', lines[i]));
+        i--;
+        out.push('<div class="table"><table><thead>' + head + '</thead><tbody>' + body.join('') + '</tbody></table></div>');
+        continue;
+      }
       if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flush(); out.push('<h3>' + inline(m[1]) + '</h3>'); continue; }
       if ((m = line.match(/^\s*[-*]\s+(.*)$/))) { if (para.length || (list && list.tag !== 'ul')) flush(); list = list || { tag: 'ul', items: [] }; list.items.push(m[1]); continue; }
       if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (para.length || (list && list.tag !== 'ol')) flush(); list = list || { tag: 'ol', items: [], start: parseInt(line, 10) || 1 }; list.items.push(m[1]); continue; }
