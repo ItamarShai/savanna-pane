@@ -4,7 +4,7 @@
   "id": "savanna-pane",
   "bundleId": "com.savannapane.app",
   "repository": "https://github.com/ItamarShai/savanna-pane",
-  "homepage": "",
+  "homepage": "https://savanna-pane.itamarshai.com",
   "sponsor": "https://github.com/sponsors/ItamarShai",
   "basedOn": {
     "name": "safari-mcp",
