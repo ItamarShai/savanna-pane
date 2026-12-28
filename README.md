@@ -228,7 +228,8 @@ Run `savanna-pane doctor` first. It checks each requirement and says how to fix 
 
 - **The toolbar button does nothing, or the extension is missing:** tick "Allow unsigned extensions"
   again in Safari Settings › Developer (Safari forgets it when it quits), then turn the extension on in
-  Settings › Extensions.
+  Settings › Extensions. On a Mac managed by an organization (MDM), Safari may hide extensions that
+  aren't signed by Apple even when unsigned extensions are allowed; ask your IT team.
 - **Claude says it isn't allowed on a site:** click the Savanna Pane button on that page, or allow the
   site in Safari Settings › Websites › Savanna Pane.
 - **"Safari did not answer":** a print dialog or "leave this page?" prompt may be open in Safari.
