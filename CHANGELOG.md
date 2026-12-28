@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 (beta)
+
+- **Right-to-left sites:** on Hebrew and Arabic pages the side panel no longer covers the page. The page now sits beside the panel, as on other sites.
+- **Tables:** Claude's tables now show as tables in the panel, scrolling sideways when wide, instead of a paragraph of pipes.
+
 ## 0.8.1 (beta)
 
 - **Setup page:** the first step ("Allow unsigned extensions") no longer ticks itself off before it's done. Safari reports the extension as off even while it hides it, so on a fresh Mac the step was skipped.
