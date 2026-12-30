@@ -188,10 +188,28 @@
         Object.keys(stepEls).forEach(function (k) { stepEls[k].classList.remove('running'); });
         Object.keys(asks).forEach(function (k) { siteAnswered(k, null); });
         if (ev.stopped) add(el('div', 'note', 'Stopped.'));
+        else if (ev.interrupted) interrupted(ev);
         else if (!ev.ok) add(el('div', 'note error', ev.error || 'Something went wrong.'));
         setBusy(false);
         break;
     }
+  }
+  // Claude was cut off by the app quitting or restarting: say so, and offer to send the message again
+  // the way the input would, with the page and window it would use now.
+  function interrupted(ev) {
+    var box = add(el('div', 'note error', ev.error || 'Claude stopped before it finished.'));
+    if (!ev.resend) return;
+    var row = el('div', 'resend');
+    var btn = el('button', '', 'Send again');
+    btn.type = 'button';
+    btn.addEventListener('click', function () {
+      if (busy) return;
+      row.remove();
+      input.value = ev.resend;
+      $('form').requestSubmit();
+    });
+    row.appendChild(btn);
+    box.appendChild(row);
   }
   // "May Claude work on this site?", asked the first time Claude acts on a site in a chat.
   var asks = {};
@@ -214,6 +232,15 @@
       row.appendChild(btn);
     });
     box.appendChild(row);
+    // The quieter fourth choice: never ask again, for any site.
+    var all = el('button', 'ask-all', 'Allow all websites');
+    all.type = 'button';
+    all.title = 'Claude won\u2019t ask before working on a site. Turn this off with Allow All Websites in the menu bar menu.';
+    all.addEventListener('click', function () {
+      box.querySelectorAll('button').forEach(function (x) { x.disabled = true; });
+      api('/api/site/answer', { id: ev.id, choice: 'all' }).catch(function () { box.querySelectorAll('button').forEach(function (x) { x.disabled = false; }); });
+    });
+    box.appendChild(all);
     asks[ev.id] = box;
     steps = null; current = null; text = '';
     add(box);
@@ -224,7 +251,8 @@
     delete asks[id];
     var site = box.querySelector('b').textContent;
     box.className = 'note';
-    box.textContent = choice === 'always' ? 'You allowed Claude on ' + site + ' from now on.'
+    box.textContent = choice === 'all' ? 'You allowed Claude on all websites. To be asked again, turn off Allow All Websites in the {{SAFARI_APP}} menu bar menu.'
+      : choice === 'always' ? 'You allowed Claude on ' + site + ' from now on.'
       : choice === 'once' ? 'You allowed Claude on ' + site + ' for this chat.'
       : choice === 'deny' ? 'You did not allow Claude on ' + site + '.'
       : 'Claude did not get an answer about ' + site + '.';

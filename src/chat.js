@@ -15,7 +15,7 @@ import * as safari from './safari.js';
 import { createTransport } from './transport.js';
 import { SAFARI_APP, fillBrand, githubRepo } from './brand.js';
 import { BridgeHub } from './bridge.js';
-import { ChatStore } from './chats.js';
+import { ChatStore, interruptedText } from './chats.js';
 import { SiteGate } from './sites.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -257,7 +257,7 @@ export function withClaudePath(path = '') {
 }
 
 // `app` is set when a Mac app hosts the page: setup then happens in the page, with no Terminal.
-export async function startChat({ port = 0, open = true, model, profile, app = false } = {}) {
+export async function startChat({ port = 0, open = true, model, profile, app = false, restore = app } = {}) {
   const token = randomBytes(16).toString('hex');
   const chatId = randomBytes(4).toString('hex');
   const workdir = join(homedir(), 'Library', 'Caches', SAFARI_APP.id, 'chat-work');
@@ -389,6 +389,22 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
   };
 
   const sites = new SiteGate({ file: join(homedir(), 'Library', 'Application Support', SAFARI_APP.id, 'sites.json'), emit });
+
+  // A chat cut off by the app quitting or restarting while Claude worked: it opens again with a note
+  // that Claude stopped, and the panel offers to send the message again, instead of looking stuck.
+  // Only the latest chat, and only if it was cut off in the last day. The app's engine does this.
+  if (restore) try {
+    const last = chats.list(1)[0];
+    const rec = last && Date.now() - (last.updated || 0) < 24 * 3600000 && chats.load(last.id);
+    const text = rec && interruptedText(rec.events);
+    if (text !== null && text !== undefined && rec) {
+      chat = { id: rec.id, created: rec.created };
+      state.sessionId = rec.sessionId;
+      showLog([...rec.events, { type: 'done', ok: false, interrupted: true, resend: text,
+        error: `Claude stopped because ${SAFARI_APP.name} quit or restarted before it finished.` }]);
+      saveChat();
+    }
+  } catch (e) { console.error('Could not reopen the last chat:', e.message); }
 
   // The session's own Safari window, and the chat page, never count as "the page you are on".
   const sessionName = `chat-${chatId}`;
@@ -626,6 +642,8 @@ export async function startChat({ port = 0, open = true, model, profile, app = f
         return json(res, 200, await sites.ask(site, { id: body.id }));
       }
       if (url.pathname === '/api/site/answer') return json(res, 200, { ok: sites.answer(body.id, String(body.choice || '')) });
+      // "Allow all websites", switched from the menu bar menu.
+      if (url.pathname === '/api/site/all') return json(res, 200, { all: sites.setAll(body.on === true) });
       if (url.pathname === '/api/stop') {
         sites.stopAll();
         if (child) { child.stopRequested = true; child.kill('SIGTERM'); }

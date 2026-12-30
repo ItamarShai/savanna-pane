@@ -27,6 +27,14 @@ export function titleOf(events) {
   return t.length > 80 ? t.slice(0, 79) + '…' : t || 'Untitled chat';
 }
 
+// The message Claude never answered, if the chat ends with one: the app quit or restarted while
+// Claude was working, so the run's "done" was never saved. null when the last message has a reply.
+export function interruptedText(events) {
+  let user = -1, done = -1;
+  events.forEach((e, i) => { if (e.type === 'user') user = i; else if (e.type === 'done') done = i; });
+  return user > done ? String(events[user].text || '') : null;
+}
+
 export class ChatStore {
   constructor(dir) {
     this.dir = dir;

@@ -20,6 +20,24 @@ func chatToken(_ chat: URL) -> String? {
 }
 let appGroup = Bundle.main.object(forInfoDictionaryKey: "SafariAppGroup") as? String ?? ""
 
+// The engine's site permissions (sites.json in its Application Support folder, named by the id in
+// brand.json): the menu bar menu shows and switches "Allow all websites".
+enum SiteSettings {
+    static var url: URL? {
+        guard let brand = Bundle.main.resourceURL?.appendingPathComponent("engine/brand.json"),
+              let data = try? Data(contentsOf: brand),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = json["id"] as? String, !id.isEmpty else { return nil }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/\(id)/sites.json")
+    }
+    static var allowAll: Bool {
+        guard let file = url, let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return json["all"] as? Bool == true
+    }
+}
+
 // Where the Safari extension finds this app's chat server (shared with it through the app group).
 enum ServerFile {
     static var url: URL? {
@@ -330,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         add("Remove API Key…", #selector(removeKey(_:)))
         add("Allow Screenshots…", #selector(allowScreenshots(_:)))
         add("Allow Real Key Presses…", #selector(allowKeys(_:)))
+        add("Allow All Websites", #selector(toggleAllSites(_:)))
         add("Safari Extension Settings…", #selector(showExtension(_:)))
         add("Add to Claude Code…", #selector(addToClaudeCode(_:)))
         add("Report a Problem…", #selector(reportProblem(_:)))
@@ -410,6 +429,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             let ok = j?["ok"] as? Bool == true
             let code = j?["code"] as? String ?? ""
             DispatchQueue.main.async { if !ok { self?.panelProblem(code) } }
+        }.resume()
+    }
+
+    // "Allow all websites": Claude stops asking before working on a new site. The engine keeps the
+    // setting; turning it off brings back the question, and the sites already always allowed stay.
+    @objc func toggleAllSites(_ sender: Any?) {
+        guard let chat = chatURL, let port = chat.port, let token = chatToken(chat),
+              let url = URL(string: "http://127.0.0.1:\(port)/api/site/all") else { return }
+        let on = !SiteSettings.allowAll
+        if on {
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            a.messageText = "Allow Claude on all websites?"
+            a.informativeText = "Claude won't ask before reading a site or clicking, typing and filling in forms there. Safari may still ask once per site; to stop that too, set Other Websites to Allow in Safari Settings › Websites › \(appName)."
+            a.addButton(withTitle: "Allow All Websites")
+            a.addButton(withTitle: "Cancel")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+        }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.timeoutInterval = 5
+        r.setValue(token, forHTTPHeaderField: "x-chat-token")
+        r.setValue("application/json", forHTTPHeaderField: "content-type")
+        r.httpBody = Data("{\"on\":\(on)}".utf8)
+        URLSession.shared.dataTask(with: r) { [weak self] _, _, error in
+            guard error != nil else { return }
+            DispatchQueue.main.async { self?.fail("The setting could not be changed: \(error!.localizedDescription)") }
         }.resume()
     }
 
@@ -498,6 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(removeKey(_:)) { return Keychain.get(keyAccount) != nil }
+        if item.action == #selector(toggleAllSites(_:)) { item.state = SiteSettings.allowAll ? .on : .off; return chatURL != nil }
         return true
     }
 

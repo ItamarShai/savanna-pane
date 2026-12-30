@@ -830,3 +830,54 @@ test('chat Markdown: tables render as tables, with alignment and escaped pipes',
     '<tbody><tr><td>07 <strong>part</strong></td><td style="text-align:right">3.1</td></tr><tr><td>a | b</td><td style="text-align:right">&lt;x&gt;</td></tr></tbody></table></div>' +
     '<p>after</p><p>| not | a table |</p>');
 });
+
+test('site gate: "Allow all websites" answers waiting questions, stops asking, is saved and can be turned off', async () => {
+  const { SiteGate } = await import('../src/sites.js');
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const file = join(mkdtempSync(join(tmpdir(), 'sites-')), 'sites.json');
+  const events = [];
+  const g = new SiteGate({ file, emit: (e) => events.push(e) });
+  const a = g.ask('a.test', { wait: 1000 });
+  const b = g.ask('b.test', { wait: 1000 });
+  const askA = events.find((e) => e.type === 'site_ask' && e.site === 'a.test');
+  assert.equal(g.answer(askA.id, 'all'), true);
+  assert.deepEqual(await a, { answer: 'allow' });
+  assert.deepEqual(await b, { answer: 'allow' }, 'the other waiting question is answered too');
+  assert.deepEqual(await g.ask('c.test'), { answer: 'allow' }, 'no question for a new site');
+  g.newChat();
+  const again = new SiteGate({ file, emit: () => {} });
+  assert.equal(again.allowed('d.test'), true, 'kept across chats and restarts');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).all, true);
+  assert.equal(again.setAll(false), false);
+  assert.equal(new SiteGate({ file, emit: () => {} }).allowed('d.test'), false, 'off again');
+});
+
+test('chat: a chat cut off by a restart opens again with a note and the message to send again', async () => {
+  const { interruptedText, ChatStore } = await import('../src/chats.js');
+  assert.equal(interruptedText([{ type: 'user', text: 'a' }, { type: 'done', ok: true }]), null);
+  assert.equal(interruptedText([{ type: 'user', text: 'a' }, { type: 'done', ok: true }, { type: 'user', text: 'b' }, { type: 'text', text: '…' }]), 'b');
+  assert.equal(interruptedText([]), null);
+
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'home-'));
+  const oldHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const store = new ChatStore(join(home, 'Library', 'Application Support', SAFARI_APP.id, 'chats'));
+    store.save({ id: 'abc123def', created: Date.now(), sessionId: null, events: [{ type: 'user', text: 'Find the companies', page: null }] });
+    const chat = await startChat({ open: false, restore: true });
+    try {
+      const p = await (await fetch(`http://127.0.0.1:${chat.port}/api/poll?since=0&epoch=0`, { headers: { 'x-chat-token': chat.token } })).json();
+      assert.equal(p.busy, false);
+      const last = p.events[p.events.length - 1];
+      assert.equal(last.type, 'done');
+      assert.equal(last.interrupted, true);
+      assert.equal(last.resend, 'Find the companies');
+      assert.equal(interruptedText(store.load('abc123def').events), null, 'saved as settled, so it is not offered twice');
+    } finally { await chat.close(); }
+  } finally { process.env.HOME = oldHome; }
+});

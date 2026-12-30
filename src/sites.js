@@ -18,21 +18,35 @@ export function siteOf(url) {
 export const NO_SITE_TOOLS = new Set(['tabs_context_mcp', 'tabs_create_mcp', 'tabs_close_mcp', 'resize_window', 'update_plan', 'shortcuts_list', 'switch_browser']);
 
 export class SiteGate {
-  // file: where "Always allow" answers are kept. emit: adds an event to the chat (the panel shows
+  // file: where "Always allow" answers, and "Allow all websites", are kept. emit: adds an event to the chat (the panel shows
   // a question for 'site_ask' and settles it on 'site_answer').
   constructor({ file, emit, now = () => Date.now() }) {
     this.file = file;
     this.emit = emit;
     this.now = now;
     this.always = new Set();
-    try { for (const h of JSON.parse(readFileSync(file, 'utf8')).always || []) this.always.add(String(h)); } catch {}
+    this.all = false;
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      for (const h of saved.always || []) this.always.add(String(h));
+      this.all = saved.all === true;
+    } catch {}
     this.forChat = new Set();     // "Allow for this chat"
     this.denied = new Set();      // "Don't allow", for this chat
     this.asks = new Map();        // id -> { site, answer, waiters: [] }
     this.nextId = 1;
   }
 
-  allowed(site) { return !site || this.always.has(site) || this.forChat.has(site); }
+  allowed(site) { return !site || this.all || this.always.has(site) || this.forChat.has(site); }
+
+  // "Allow all websites": no more questions, on any site, until it's turned off. Turning it on
+  // answers the questions still waiting.
+  setAll(on) {
+    this.all = !!on;
+    this.save();
+    if (this.all) for (const [id, r] of this.asks) if (!r.answer) this.answer(id, 'all');
+    return this.all;
+  }
 
   // A new chat starts with only the "Always allow" sites; unanswered questions are dropped.
   newChat() {
@@ -64,18 +78,20 @@ export class SiteGate {
     });
   }
 
-  // The user's answer: 'once' (this chat), 'always', or 'deny'.
+  // The user's answer: 'once' (this chat), 'always', 'all' (every site), or 'deny'.
   answer(id, choice, { quiet = false } = {}) {
     const rec = this.asks.get(Number(id));
     if (!rec || rec.answer) return false;
     const answer = choice === 'deny' ? 'deny' : 'allow';
     rec.answer = answer;
     if (choice === 'always') { this.always.add(rec.site); this.save(); }
+    else if (choice === 'all') { if (!this.all) { this.all = true; this.save(); } }
     else if (choice === 'deny') this.denied.add(rec.site);
     else this.forChat.add(rec.site);
     if (!quiet) this.emit({ type: 'site_answer', id: rec.id, site: rec.site, choice });
     for (const w of rec.waiters) w(answer);
     rec.waiters = [];
+    if (choice === 'all') for (const [other, r] of this.asks) if (!r.answer) this.answer(other, 'all', { quiet });
     return true;
   }
 
@@ -85,7 +101,7 @@ export class SiteGate {
   save() {
     try {
       mkdirSync(dirname(this.file), { recursive: true });
-      writeFileSync(this.file, JSON.stringify({ always: [...this.always].sort() }, null, 2));
+      writeFileSync(this.file, JSON.stringify({ all: this.all, always: [...this.always].sort() }, null, 2));
     } catch {}
   }
 }
