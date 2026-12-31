@@ -17,7 +17,7 @@ const BIN = 'bin/safari-app.js';
 
 // Files that may name the app or credit the original: docs and legal text, not code.
 const ALLOWED = [/^brand\.json$/, /^package\.json$/, /^README\.md$/, /^CHANGELOG\.md$/, /^LICENSE$/,
-  /^THIRD_PARTY_NOTICES\.md$/, /\.template\.md$/, /^PLAN-[\w-]+\.md$/, /^docs\//, /^scripts\/brand\.js$/, /\.png$/];
+  /^THIRD_PARTY_NOTICES\.md$/, /\.template\.md$/, /^PLAN-[\w-]+\.md$/, /^PRD\.md$/, /^docs\//, /^scripts\/brand\.js$/, /\.png$/];
 // The original project's names. Its credit lives in brand.json and the docs above.
 const LEGACY = ['Safari Sidekick', 'safarisidekick', 'safari-sidekick', 'safari-mcp', 'philipglenn', 'philipvox',
   'SAFARI_MCP_', '__smcp', 'SMCP', 'sidekick'];
