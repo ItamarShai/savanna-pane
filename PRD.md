@@ -26,7 +26,7 @@ made or endorsed by Anthropic or Apple.
 
 | Piece | What it does | Limit it brings |
 | --- | --- | --- |
-| Safari Web Extension (MV2, persistent background page) | Injects the panel; runs page tools in all frames; tabs; screenshots; load-time network status | Safari has no `sidePanel`, `debugger`, `tabGroups` or `downloads` API |
+| Safari Web Extension (MV2, persistent background page) | Injects the panel; runs page tools in all frames; tabs; screenshots; load-time network status | Safari has no `sidePanel`, `debugger`, `tabGroups` or `downloads` API (the app covers downloads) |
 | Menu bar app (Swift) | Starts the engine; relays the extension to it; real key presses (`CGEvent`) | Unsigned for now (#4) |
 | Engine (bundled Node) | Runs Claude through Claude Code with the user's sign-in; serves the panel; MCP tools | ~45 MB of the 50 MB download; sessions are local to this Mac |
 
@@ -66,7 +66,7 @@ version), **Can't** (Safari or our setup rules it out).
 | Keeps working while you switch tabs | **Have** | |
 | Console, network requests, DOM | **Have** | Plus status codes for requests made while a page loads |
 | iframes | **Have** | Frame-aware refs |
-| Download files | **Can't** | No `downloads` API in Safari extensions |
+| Download files | **Can** | Safari has no `downloads` API, but the app can write files itself: files Claude writes (a Playwright Page Object Model, say), and files fetched in the page with your sign-in (#51). |
 | Upload files to a form | **Have** | `file_upload` |
 | Sign in with 1Password, approved by biometrics | **Can't** | Needs 1Password's partnership. Users sign in themselves. |
 
@@ -111,15 +111,18 @@ Priorities: **P0** is needed to call it a 1.0, **P1** for parity people will not
 6. **Notifications** when a task finishes or needs approval while Safari isn't in front.
 7. **"Automatically approve" mode**, off by default, with the safety check from item 3 still on.
 8. **Copy** under each reply (the whole reply as Markdown, and code blocks on their own).
+9. **Save and download files** (#51). Claude saves files it writes, such as a Page Object Model for
+   Playwright tests, and downloads files from the page with your sign-in. The app writes them to
+   Downloads, so Safari's missing `downloads` API doesn't matter.
 
 ### P2
 
-9. **Cite:** a link on a claim takes you to the passage on the page (a text fragment link, `#:~:text=`).
-10. **Separate prompt-injection check** for one-way actions.
-11. **Scheduled tasks** from the menu bar app.
-12. **Record a workflow** on pages, saved as a skill.
-13. **Region capture** to point Claude at part of the page.
-14. **A smaller download:** a slimmer Node, or an engine without Node.
+10. **Cite:** a link on a claim takes you to the passage on the page (a text fragment link, `#:~:text=`).
+11. **Separate prompt-injection check** for one-way actions.
+12. **Scheduled tasks** from the menu bar app.
+13. **Record a workflow** on pages, saved as a skill.
+14. **Region capture** to point Claude at part of the page.
+15. **A smaller download:** a slimmer Node, or an engine without Node.
 
 ### Decided against
 
