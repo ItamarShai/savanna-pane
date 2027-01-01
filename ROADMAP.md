@@ -25,10 +25,17 @@ Make the panel safe to trust with more, and make setup mend itself.
 - **A setup that recovers by itself** (P0.2, #35). At launch the app checks that Safari can see the
   extension, re-registers it if a Safari or macOS update dropped it (as 27.3.1 did), and opens the
   setup page at the right step if anything is still off.
+- **Save and download files** (P1.9, #51). A `save_file` tool writes what Claude makes (a Playwright
+  Page Object Model, for example) to Downloads, and a `download` tool fetches a file in the page with
+  the user's sign-in and saves it. The app writes the files, so Safari's missing `downloads` API
+  doesn't matter. This comes first in the stage: without it, code-writing tasks from the panel go
+  nowhere.
 - **Copy** (P1.8, #36) under each reply, plus a copy button on code blocks.
 
 **Done when:**
 
+- From the panel, "write a Playwright POM for this page and save it" leaves working files in
+  Downloads.
 - A test page with a checkout form, a send button and a delete button gets a confirmation every
   time, and an ordinary search form gets none.
 - After the extension is unregistered by hand (`pluginkit -e ignore`), relaunching the app brings it
@@ -77,22 +84,22 @@ issues from people other than the author) show the $99 a year is worth it.
 
 Nice to have, in the order we'd pick them up. Each one can ship on its own.
 
-1. **Cite** (P2.9, #43). Claims in a reply link to the passage on the page with a text fragment
+1. **Cite** (P2.10, #43). Claims in a reply link to the passage on the page with a text fragment
    (`#:~:text=`).
-2. **Separate prompt-injection check** (P2.10, #44) for one-way actions: a second, smaller model call that
+2. **Separate prompt-injection check** (P2.11, #44) for one-way actions: a second, smaller model call that
    compares the action with the user's request. It builds on the Stage 6 confirmation. This is where
    PRD open question 2 (which model) gets decided.
-3. **Region capture** (P2.13, #45). Drag a box on the page to show Claude part of it.
-4. **Scheduled tasks** (P2.11, #46). The menu bar app runs a saved prompt on a timer while the Mac is
+3. **Region capture** (P2.14, #45). Drag a box on the page to show Claude part of it.
+4. **Scheduled tasks** (P2.12, #46). The menu bar app runs a saved prompt on a timer while the Mac is
    awake.
 
 ## Later
 
 Bigger bets, with no stage yet:
 
-- **Record a workflow** (P2.12, #47) on pages and save it as a skill. It's limited to the page: Safari's
+- **Record a workflow** (P2.13, #47) on pages and save it as a skill. It's limited to the page: Safari's
   own UI can't be recorded.
-- **A smaller download** (P2.14, #48). Use a slimmer Node build, or an engine that doesn't need Node. Node
+- **A smaller download** (P2.15, #48). Use a slimmer Node build, or an engine that doesn't need Node. Node
   is about 45 MB of the 50 MB download.
 
 ## Not planned
@@ -102,6 +109,5 @@ These are from the PRD's "decided against" list:
 - Regroup
 - sessions across devices
 - 1Password sign-in
-- downloads
 - Claude's own tab group
 - mobile
