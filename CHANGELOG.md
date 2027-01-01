@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3 (beta)
+
+- **Allow all websites:** a new option lets Claude work on any site without asking first. Turn it on from Allow All Websites in the menu bar menu, or from the link under the panel's site question.
+- **Restarts no longer leave a chat stuck:** if Savanna Pane quits or restarts while Claude is working, the chat reopens with a note saying it was cut off, and a Send again button.
+
 ## 0.8.2 (beta)
 
 - **Right-to-left sites:** on Hebrew and Arabic pages the side panel no longer covers the page. The page now sits beside the panel, as on other sites.
